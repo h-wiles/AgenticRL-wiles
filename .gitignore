@@ -1,0 +1,48 @@
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.egg
+
+# ── IDE ──
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# ── Models & Checkpoints ──
+models/
+checkpoints/
+*.safetensors
+*.bin
+*.pt
+
+# ── SFT / RL Training Data (large parquet files) ──
+data/*.parquet
+data/*.json
+!data/download_data.py
+!data/readme.md
+!data/*.ipynb
+
+# ── APPS Dataset (multi-GB raw data) ──
+dataset/
+
+# ── Submodules / Environments ──
+alfworld_master/
+OSWorld-main/
+docker/
+
+# ── Logs & Outputs ──
+*.log
+logs/
+wandb/
+outputs/
+
+# ── Archives ──
+*.tar.gz
+*.tar.gz.*
