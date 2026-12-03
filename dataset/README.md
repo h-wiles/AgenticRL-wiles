@@ -28,7 +28,6 @@ dataset/
 | 文件 | 条数 | 大小 | 来源 | 工具 |
 |---|---|---|---|---|
 | `dataset/rl/agentrl_rl_30k.parquet` | 30,128 | 175MB | Gen-Verse/Open-AgentRL-30K | code_interpreter |
-| `dataset/rl/apps_rl_intro.parquet` | 2,639 | 2.1MB | 自建（APPS introductory） | code_interpreter |
 | `dataset/rl/apps_rl_all.parquet` | 5,000 | 22.7MB | 自建（APPS 全难度 + CodeContests） | code_interpreter |
 | `dataset/rl/swe_gym_verified/` | —（下载中） | 63MB | Arist12/SWE-Gym-Verified | 仓库级任务 |
 
