@@ -503,7 +503,7 @@ def generate_skeletal_data(problems: list[dict], num_per_problem: int, output_pa
 
 def main():
     parser = argparse.ArgumentParser(description="Build SFT data for code agent training")
-    parser.add_argument("--output", default="data/code_sft_2k.parquet", help="Output parquet path")
+    parser.add_argument("--output", default="dataset/sft/code_sft_2k.parquet", help="Output parquet path")
     parser.add_argument("--data-dir", default="data", help="Directory with source problem files")
     parser.add_argument("--apps-dir", default="dataset/APPS/APPS/APPS",
                         help="Path to extracted APPS directory (contains train/ and test/)")
