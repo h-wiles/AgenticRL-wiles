@@ -16,7 +16,8 @@ runs/
 data/
 logs/
 *.log
-dataset/
+dataset/*
+!dataset/README.md
 
 # 环境变量
 .env
