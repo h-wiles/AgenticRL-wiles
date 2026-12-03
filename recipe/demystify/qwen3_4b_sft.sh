@@ -1,14 +1,14 @@
 #!/bin/bash
 set -x
 nnodes=1
-nproc_per_node=8
+nproc_per_node=1
 project_name=demystify-agentic-rl
 experiment_name=qwen3-4b-ra-sft
 DATA_ROOT=${DATA_ROOT:-$PWD}
-TRAIN_DATA=/path/to/your/dataset/Gen-Verse/Open-AgentRL-SFT-3K/full_sft_3k_shuffled_v4.parquet
-EVAL_DATA=/path/to/your/dataset/Gen-Verse/Open-AgentRL-SFT-3K/full_sft_3k_shuffled_v4.parquet
-MODEL_PATH=/path/to/your/model/Qwen/Qwen3-4B-Instruct-2507
-SAVE_PATH=/path/to/your/checkpoint/checkpoint/$experiment_name
+TRAIN_DATA=/Users/wiles/projects/AgentRL-wiles/dataset/full_sft_3k_shuffled_v4.parquet
+EVAL_DATA=/Users/wiles/projects/AgentRL-wiles/dataset/full_sft_3k_shuffled_v4.parquet
+MODEL_PATH=/Users/wiles/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554/
+SAVE_PATH=/Users/wiles/projects/AgentRL-wiles/checkpoint/checkpoint/$experiment_name
 torchrun --nnodes=$nnodes \
      --nproc_per_node=$nproc_per_node \
      -m verl.trainer.fsdp_sft_trainer \

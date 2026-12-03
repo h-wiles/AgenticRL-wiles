@@ -1,82 +1,70 @@
 set -x
 
 export VLLM_USE_V1=1
+
 # ================= data/model/tool =================
-open_agent_rl=/path/to/your/dataset/Gen-Verse/Open-AgentRL-30K/Open-AgentRL-30K.parquet
-aime_2024=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2024/aime_2024_problems.parquet
-aime_2025=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2025/aime_2025_problems.parquet
-model_path=/path/to/your/model/Gen-Verse/Qwen2.5-7B-RA-SFT
+# TRAIN_DATA must be in the Open-AgentRL / demystify format:
+#   prompt (chat messages), data_source, reward_model, extra_info
+# Keep HumanEval out of the training file; use it only for evaluation.
+TRAIN_DATA=${TRAIN_DATA:-/path/to/your/dataset/Open-AgentRL-30K.parquet}
+EVAL_DATA=${EVAL_DATA:-/path/to/your/dataset/aime2024/aime_2024_problems.parquet}
+MODEL_PATH=${MODEL_PATH:-/path/to/your/model/Qwen2.5-Coder-7B-SFT-merged}
 
-train_files="['$open_agent_rl']"
-test_files="['$aime_2025', '$aime_2024']"
+train_files="['$TRAIN_DATA']"
+test_files="['$EVAL_DATA']"
 
-# tool
 tool_config_path=recipe/demystify/sandbox_fusion_tool_config.yaml
 
-# wandb
 project_name=demystify-agentic-rl
-experiment_name=GRPO-TCR-Qwen2.5-7B
-default_local_dir=/data_storage/yzc/models/checkpoint/$experiment_name
+experiment_name=GRPO-TCR-Qwen2.5-Coder-7B-4x48G
+default_local_dir=${SAVE_PATH:-$PWD/checkpoint/$experiment_name}
 
 # ================= algorithm =================
 adv_estimator=grpo
 
-# remove KL divergence ✓
 use_kl_in_reward=False
 kl_coef=0.0
 use_kl_loss=False
 kl_loss_coef=0.0
 
-# clip higher ✓
 clip_ratio_low=0.2
 clip_ratio_high=0.28
-
-# loss agg ✓
+clip_ratio_c=10.0
 loss_agg_mode="token-mean"
 
-# Dymaic Sampleing, we do not utilize dynamic sampling here since it is too expensive for agentic rl x
-enable_filter_groups=True
-filter_groups_metric=acc
-max_num_gen_batches=10
-
-#Overlong Reward Shaping ✓
+# DAPO overlong reward shaping, sized for 4K response
 reward_manager=dapo
 enable_overlong_buffer=True
-overlong_buffer_len=$((1024 * 4))
+overlong_buffer_len=512
 overlong_penalty_factor=1.0
 
-
-max_turns=16
-max_prompt_length=2560
-max_response_length=20480
+# 4x48GB "just fits" budget
+max_turns=4
+max_prompt_length=1024
+max_response_length=4096
 actor_lr=1e-6
 
-train_batch_size=64
-ppo_mini_batch_size=16
-n_resp_per_prompt=16
-n_resp_per_prompt_val=32
+train_batch_size=1
+ppo_mini_batch_size=1
+n_resp_per_prompt=2
+n_resp_per_prompt_val=1
 
-# ================= perfomance =================
-infer_tp=4 # vllm
-train_sp=4 # train
+# ================= performance =================
+infer_tp=4
+train_sp=4
 offload=True
 
-actor_max_token_len_per_gpu=$(( (max_prompt_length + max_response_length) * 1 ))
-log_prob_max_token_len_per_gpu=$(( actor_max_token_len_per_gpu * 4 ))
+actor_max_token_len_per_gpu=$((max_prompt_length + max_response_length))
+log_prob_max_token_len_per_gpu=$((actor_max_token_len_per_gpu * 1))
+
+gpu_memory_utilization=0.42
+max_model_len=$((max_prompt_length + max_response_length))
+max_num_batched_tokens=4096
 
 # ================= save rollouts =================
 ROLLOUT_SAVE_PATH="${default_local_dir}/rollout"
 VAL_SAVE_PATH="${default_local_dir}/validation"
-
-# Create rollout save directory
-if [ ! -d "$ROLLOUT_SAVE_PATH" ]; then
-    mkdir -p $ROLLOUT_SAVE_PATH
-fi
-# Create validation save directory
-if [ ! -d "$VAL_SAVE_PATH" ]; then
-    mkdir -p $VAL_SAVE_PATH
-fi
-
+mkdir -p "$ROLLOUT_SAVE_PATH" "$VAL_SAVE_PATH"
 
 python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=$adv_estimator \
@@ -95,33 +83,44 @@ python3 -m verl.trainer.main_ppo \
     data.custom_cls.name=CustomRLHFDataset \
     custom_reward_function.path=recipe/demystify/reward.py \
     custom_reward_function.name=compute_score \
-    actor_rollout_ref.model.path=$model_path \
+    actor_rollout_ref.model.path=$MODEL_PATH \
     actor_rollout_ref.model.use_remove_padding=True \
     actor_rollout_ref.model.enable_gradient_checkpointing=True \
+    actor_rollout_ref.model.enable_activation_offload=False \
+    actor_rollout_ref.model.lora_rank=0 \
     actor_rollout_ref.actor.use_kl_loss=$use_kl_loss \
     actor_rollout_ref.actor.kl_loss_coef=$kl_loss_coef \
     actor_rollout_ref.actor.clip_ratio_low=$clip_ratio_low \
     actor_rollout_ref.actor.clip_ratio_high=$clip_ratio_high \
+    actor_rollout_ref.actor.clip_ratio_c=$clip_ratio_c \
     actor_rollout_ref.actor.grad_clip=1.0 \
-    actor_rollout_ref.actor.clip_ratio_c=10.0 \
     actor_rollout_ref.actor.loss_agg_mode=${loss_agg_mode} \
     actor_rollout_ref.actor.optim.lr=$actor_lr \
     actor_rollout_ref.actor.use_dynamic_bsz=True \
     actor_rollout_ref.actor.ppo_mini_batch_size=$ppo_mini_batch_size \
+    actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$actor_max_token_len_per_gpu \
     actor_rollout_ref.actor.ulysses_sequence_parallel_size=$train_sp \
     actor_rollout_ref.actor.fsdp_config.param_offload=$offload \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=$offload \
+    actor_rollout_ref.actor.entropy_from_logits_with_chunking=True \
+    actor_rollout_ref.actor.entropy_checkpointing=True \
     actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=$log_prob_max_token_len_per_gpu \
+    actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.rollout.name=vllm \
-    actor_rollout_ref.rollout.mode=async \
+    actor_rollout_ref.rollout.mode=sync \
     actor_rollout_ref.rollout.tensor_model_parallel_size=$infer_tp \
     actor_rollout_ref.rollout.multi_turn.enable=True \
     actor_rollout_ref.rollout.multi_turn.max_user_turns=$max_turns \
     actor_rollout_ref.rollout.multi_turn.max_assistant_turns=$max_turns \
     actor_rollout_ref.rollout.multi_turn.tool_config_path=$tool_config_path \
     actor_rollout_ref.rollout.multi_turn.format=hermes \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.75 \
+    actor_rollout_ref.rollout.gpu_memory_utilization=$gpu_memory_utilization \
+    actor_rollout_ref.rollout.max_model_len=$max_model_len \
+    actor_rollout_ref.rollout.max_num_batched_tokens=$max_num_batched_tokens \
+    actor_rollout_ref.rollout.free_cache_engine=True \
+    actor_rollout_ref.rollout.enforce_eager=True \
+    actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.rollout.n=$n_resp_per_prompt \
     actor_rollout_ref.rollout.val_kwargs.top_p=0.6 \
     actor_rollout_ref.rollout.val_kwargs.temperature=1.0 \
@@ -135,12 +134,11 @@ python3 -m verl.trainer.main_ppo \
     trainer.logger=['console','wandb'] \
     trainer.project_name=$project_name \
     trainer.experiment_name=$experiment_name \
-    trainer.n_gpus_per_node=8 \
-    trainer.val_before_train=True \
-    trainer.log_val_generations=20 \
+    trainer.n_gpus_per_node=4 \
+    trainer.val_before_train=False \
+    trainer.log_val_generations=2 \
     trainer.nnodes=1 \
-    trainer.save_freq=30 \
+    trainer.save_freq=10 \
     trainer.default_local_dir=$default_local_dir \
     trainer.test_freq=10 \
-    trainer.total_epochs=3 $@
-
+    trainer.total_epochs=1 $@
