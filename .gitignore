@@ -1,6 +1,7 @@
 # Python缓存
 __pycache__/
 *.pyc
+*.egg-info/
 
 # 模型权重文件（极大，绝对不能传）
 *.pt
