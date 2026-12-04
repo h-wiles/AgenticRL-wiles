@@ -21,7 +21,7 @@ dataset/
 |---|---|---|---|---|
 | `dataset/sft/agentrl_sft_3k.parquet` | 3,000 | 8.5MB | Gen-Verse/Open-AgentRL-SFT-3K | code_interpreter |
 | `dataset/sft/code_sft_2k.parquet` | 2,472 | 5.0MB | 自建（`data/build_code_sft_data.py`） | code_interpreter |
-| `dataset/sft/swe_zero/` | 350K（下载中） | 12GB | nvidia/SWE-Zero-openhands-trajectories | bash / edit |
+| `dataset/sft/swe_zero/` | 318,115 | 12GB | nvidia/SWE-Zero-openhands-trajectories | bash / edit |
 
 ### RL 训练（`dataset/rl/`）
 
@@ -29,7 +29,7 @@ dataset/
 |---|---|---|---|---|
 | `dataset/rl/agentrl_rl_30k.parquet` | 30,128 | 175MB | Gen-Verse/Open-AgentRL-30K | code_interpreter |
 | `dataset/rl/apps_rl_all.parquet` | 5,000 | 22.7MB | 自建（APPS 全难度 + CodeContests） | code_interpreter |
-| `dataset/rl/swe_gym_verified/` | —（下载中） | 63MB | Arist12/SWE-Gym-Verified | 仓库级任务 |
+| `dataset/rl/swe_gym_verified/` | 1,087 任务（tasks.jsonl） | 63MB | Arist12/SWE-Gym-Verified | 仓库级任务 |
 
 ### 评测（`dataset/eval/`，占位）
 
