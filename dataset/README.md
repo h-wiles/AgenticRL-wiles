@@ -21,7 +21,8 @@ dataset/
 |---|---|---|---|---|
 | `dataset/sft/agentrl_sft_3k.parquet` | 3,000 | 8.5MB | Gen-Verse/Open-AgentRL-SFT-3K | code_interpreter |
 | `dataset/sft/code_sft_2k.parquet` | 2,472 | 5.0MB | 自建（`data/build_code_sft_data.py`） | code_interpreter |
-| `dataset/sft/swe_zero/` | 318,115 | 12GB | nvidia/SWE-Zero-openhands-trajectories | bash / edit |
+| `dataset/sft/swe_zero/` | 318,115 | 12GB | nvidia/SWE-Zero-openhands-trajectories（OpenHands 轨迹） | bash / edit |
+| `dataset/sft/swe_sft/` | 29,952 | 840MB | 自建（`data/build_swe_sft_data.py` 从 swe_zero 转换，2 分片） | execute_bash / str_replace_editor |
 
 ### RL 训练（`dataset/rl/`）
 
@@ -29,7 +30,9 @@ dataset/
 |---|---|---|---|---|
 | `dataset/rl/agentrl_rl_30k.parquet` | 30,128 | 175MB | Gen-Verse/Open-AgentRL-30K | code_interpreter |
 | `dataset/rl/apps_rl_all.parquet` | 5,000 | 22.7MB | 自建（APPS 全难度 + CodeContests） | code_interpreter |
-| `dataset/rl/swe_gym_verified/` | 1,087 任务（tasks.jsonl） | 63MB | Arist12/SWE-Gym-Verified | 仓库级任务 |
+| `dataset/rl/swe_gym_verified/` | 1,087 任务 | 63MB | Arist12/SWE-Gym-Verified | 仓库级任务 |
+| `dataset/rl/swe_gym_train.parquet` | 2,438 | — | SWE-Gym/SWE-Gym（上游，重建被 withheld 字段用） | — |
+| `dataset/rl/swe_gym_rl.parquet` | 1,083 | — | 自建（`data/build_swe_rl_data.py` 重建 + sha256 校验） | execute_bash / str_replace_editor |
 
 ### 评测（`dataset/eval/`）
 
@@ -63,6 +66,10 @@ huggingface-cli download Arist12/SWE-Gym-Verified \
 # SWE-Zero（仓库级轨迹，12GB / 64 分片）
 huggingface-cli download nvidia/SWE-Zero-openhands-trajectories \
   --include "data/*.parquet" --local-dir dataset/sft/swe_zero
+
+# SWE-Gym（上游全量，SWE-Gym-Verified 重建被 withheld 字段用）
+curl -sSL -o dataset/rl/swe_gym_train.parquet \
+  "https://hf-mirror.com/datasets/SWE-Gym/SWE-Gym/resolve/bb94ed9e39bbeb96a7fcbfb533b80f25a7fd59cb/data/train-00000-of-00001.parquet"
 
 # ── 评测（代码，eval-only；hf download 对 hf-mirror 有 metadata 兼容问题，用 curl）──
 mkdir -p dataset/eval/humaneval dataset/eval/mbpp dataset/eval/livecodebench

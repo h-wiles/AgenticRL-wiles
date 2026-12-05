@@ -1,0 +1,12 @@
+# SWE agent 工具注册（verl 0.10.0 tool_config_path 格式）
+# 每个工具必须声明 config.type=native；schema 由类内 get_openai_tool_schema() 提供
+tools:
+  - class_name: recipe.swe_agent.swe_tools.ExecuteBashTool
+    config:
+      type: native
+      timeout: 300
+      max_output_chars: 30000
+  - class_name: recipe.swe_agent.swe_tools.StrReplaceEditorTool
+    config:
+      type: native
+      max_output_chars: 20000

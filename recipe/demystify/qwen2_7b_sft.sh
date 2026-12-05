@@ -8,7 +8,7 @@ project_name=demystify-agentic-rl
 experiment_name=qwen3.5-9b-sft-lora
 
 DATA_ROOT=${DATA_ROOT:-$PWD}
-TRAIN_DATA=${TRAIN_DATA:-$DATA_ROOT/dataset/full_sft_3k_shuffled_v4.parquet}
+TRAIN_DATA=${TRAIN_DATA:-$DATA_ROOT/dataset/sft/agentrl_sft_3k.parquet}
 EVAL_DATA=${EVAL_DATA:-$TRAIN_DATA}
 MODEL_PATH=${MODEL_PATH:-Qwen/Qwen3.5-9B}
 SAVE_PATH=${SAVE_PATH:-$DATA_ROOT/checkpoint/$experiment_name}
