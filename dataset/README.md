@@ -31,9 +31,15 @@ dataset/
 | `dataset/rl/apps_rl_all.parquet` | 5,000 | 22.7MB | 自建（APPS 全难度 + CodeContests） | code_interpreter |
 | `dataset/rl/swe_gym_verified/` | 1,087 任务（tasks.jsonl） | 63MB | Arist12/SWE-Gym-Verified | 仓库级任务 |
 
-### 评测（`dataset/eval/`，占位）
+### 评测（`dataset/eval/`）
 
-HumanEval / MBPP / LiveCodeBench 不落本地，评测脚本运行时从 HF 下载，见 `recipe/demystify/eval/`。
+| 文件 | 条数 | 大小 | 来源 |
+|---|---|---|---|
+| `dataset/eval/humaneval/test-00000-of-00001.parquet` | 164 | 84KB | openai/openai_humaneval |
+| `dataset/eval/mbpp/test-00000-of-00001.parquet` | 500 | 60KB | google-research-datasets/mbpp（sanitized） |
+| `dataset/eval/livecodebench/lcb_v6_2502_2505.parquet` | — | 120KB | Gen-Verse/Open-AgentRL-Eval |
+
+评测脚本见 `recipe/demystify/eval/`（需先改 `model_path` / 数据路径）。
 
 ## 下载命令
 
@@ -57,22 +63,37 @@ huggingface-cli download Arist12/SWE-Gym-Verified \
 # SWE-Zero（仓库级轨迹，12GB / 64 分片）
 huggingface-cli download nvidia/SWE-Zero-openhands-trajectories \
   --include "data/*.parquet" --local-dir dataset/sft/swe_zero
+
+# ── 评测（代码，eval-only；hf download 对 hf-mirror 有 metadata 兼容问题，用 curl）──
+mkdir -p dataset/eval/humaneval dataset/eval/mbpp dataset/eval/livecodebench
+curl -sSL -o dataset/eval/humaneval/test-00000-of-00001.parquet \
+  https://hf-mirror.com/datasets/openai/openai_humaneval/resolve/main/openai_humaneval/test-00000-of-00001.parquet
+curl -sSL -o dataset/eval/mbpp/test-00000-of-00001.parquet \
+  https://hf-mirror.com/datasets/google-research-datasets/mbpp/resolve/main/sanitized/test-00000-of-00001.parquet
+curl -sSL -o dataset/eval/livecodebench/lcb_v6_2502_2505.parquet \
+  https://hf-mirror.com/datasets/Gen-Verse/Open-AgentRL-Eval/resolve/main/livecodebench-v6/lcb_v6_2502_2505.parquet
 ```
 
 ## 数据格式
 
 ### SFT 数据（`messages` + `tools`）
 
-两列：`messages`（多轮对话，角色 `system`/`user`/`assistant`/`tool`）、`tools`（工具定义）。只有 `assistant` 角色 token 参与 loss，`tool` 返回内容被 mask。
+两列：`messages`（多轮对话，角色 `system`/`user`/`assistant`/`tool`）、`tools`（工具定义）。assistant 的工具调用用结构化 `tool_calls` 字段表达（`apply_chat_template` 会渲染成 Qwen3.5 的 XML `<tool_call>`）。只有 `assistant` 角色 token 参与 loss，`tool` 返回内容被 mask。
 
-单条轨迹：`system → user(题目) → assistant(分析+初版代码) → tool(报错) → assistant(诊断+修复) → tool(正确输出) → assistant(最终提交)`
+单条轨迹：`system → user(题目) → assistant(分析 + tool_call) → tool(报错) → assistant(诊断 + tool_call) → tool(正确输出) → assistant(最终提交)`
 
 ```json
 {
   "messages": [
     {"role": "system", "content": "You are an expert Python programmer. You have access to a code_interpreter tool..."},
     {"role": "user", "content": "实现一个函数 two_sum(nums, target)，返回两个数的下标，使它们的和等于 target。"},
-    {"role": "assistant", "content": "我来分析这个问题...\n\n```python\ndef two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen:\n            return [seen[target - n], i]\n        seen[n] = i\n```"},
+    {
+      "role": "assistant",
+      "content": "我来分析这个问题：用哈希表存储遍历过的数字，每次检查 target - num 是否在表中。",
+      "tool_calls": [
+        {"type": "function", "function": {"name": "code_interpreter", "arguments": "{\"code\": \"def two_sum(nums, target):\\n    seen = {}\\n    for i, n in enumerate(nums):\\n        if target - n in seen:\\n            return [seen[target - n], i]\\n        seen[n] = i\\nprint(two_sum([2,7,11,15], 9))\"}"}}
+      ]
+    },
     {"role": "tool", "content": "[stdout]: [0, 1]"},
     {"role": "assistant", "content": "测试通过，最终解答：\n\n```python\ndef two_sum(nums, target): ...\n```"}
   ],
@@ -81,6 +102,8 @@ huggingface-cli download nvidia/SWE-Zero-openhands-trajectories \
   ]
 }
 ```
+
+> ⚠️ 现有 `code_sft_2k.parquet` / `agentrl_sft_3k.parquet` 仍是旧的隐式 markdown 工具调用格式；需用 `data/build_code_sft_data.py`（已改为结构化 `tool_calls`）重新生成，或用 Qwen3.5 XML 格式的外部数据替换。
 
 ### RL 数据（`prompt` + `ground_truth` 隐藏测试）
 
