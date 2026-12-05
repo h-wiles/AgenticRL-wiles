@@ -16,7 +16,7 @@ from typing import Any
 from verl.tools.base_tool import BaseTool
 from verl.tools.schemas import OpenAIFunctionToolSchema, ToolResponse
 
-from recipe.swe_agent.tool_schemas import EXECUTE_BASH_SCHEMA, STR_REPLACE_EDITOR_SCHEMA
+from recipe.tool_schemas import EXECUTE_BASH_SCHEMA, STR_REPLACE_EDITOR_SCHEMA
 
 logger = logging.getLogger(__name__)
 logger.setLevel("WARNING")
