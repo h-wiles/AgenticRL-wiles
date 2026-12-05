@@ -8,6 +8,7 @@ __pycache__/
 *.pth
 *.safetensors
 *.bin
+models/
 checkpoints/
 outputs/
 runs/

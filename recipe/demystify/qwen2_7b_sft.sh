@@ -1,16 +1,16 @@
 #!/bin/bash
 set -x
 
-# 4x48GB / Qwen2.5-Coder-7B / LoRA SFT
+# 4x48GB / Qwen3.5-9B / LoRA SFT
 nnodes=1
 nproc_per_node=4
 project_name=demystify-agentic-rl
-experiment_name=qwen25-coder-7b-sft-lora
+experiment_name=qwen3.5-9b-sft-lora
 
 DATA_ROOT=${DATA_ROOT:-$PWD}
 TRAIN_DATA=${TRAIN_DATA:-$DATA_ROOT/dataset/full_sft_3k_shuffled_v4.parquet}
 EVAL_DATA=${EVAL_DATA:-$TRAIN_DATA}
-MODEL_PATH=${MODEL_PATH:-/path/to/your/model/Qwen/Qwen2.5-Coder-7B-Instruct}
+MODEL_PATH=${MODEL_PATH:-Qwen/Qwen3.5-9B}
 SAVE_PATH=${SAVE_PATH:-$DATA_ROOT/checkpoint/$experiment_name}
 
 torchrun --nnodes=$nnodes \
