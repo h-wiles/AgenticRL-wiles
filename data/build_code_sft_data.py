@@ -105,7 +105,7 @@ def build_example(
             "type": "function",
             "function": {
                 "name": "code_interpreter",
-                "arguments": json.dumps({"code": code}),
+                "arguments": {"code": code},
             },
         }
 
