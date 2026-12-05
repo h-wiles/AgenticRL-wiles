@@ -2,10 +2,10 @@ set -x
 
 export VLLM_USE_V1=1
 # ================= data/model/tool =================
-open_agent_rl=/path/to/your/dataset/Gen-Verse/Open-AgentRL-30K/Open-AgentRL-30K.parquet
-gpqa_diamond=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/gpqa-diamond/gpqa_diamond.parquet
-aime_2024=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2024/aime_2024_problems.parquet
-aime_2025=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2025/aime_2025_problems.parquet
+open_agent_rl=$PWD/dataset/rl/agentrl_rl_30k.parquet
+gpqa_diamond=# 未下载（科学评测）: Gen-Verse/Open-AgentRL-Eval/gpqa-diamond/gpqa_diamond.parquet
+aime_2024=# 未下载（数学评测，非代码 agent 范畴）: Gen-Verse/Open-AgentRL-Eval/aime2024/aime_2024_problems.parquet
+aime_2025=# 未下载（数学评测）: Gen-Verse/Open-AgentRL-Eval/aime2025/aime_2025_problems.parquet
 model_path=Qwen/Qwen3.5-9B
 
 train_files="['$open_agent_rl']"

@@ -2,13 +2,13 @@ set -x
 
 export VLLM_USE_V1=1
 # ================= data/model/tool =================
-open_agent_rl=/path/to/your/dataset/Gen-Verse/Open-AgentRL-30K/Open-AgentRL-30K.parquet
-aime_2024=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2024/aime_2024_problems.parquet
-aime_2025=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2025/aime_2025_problems.parquet
+open_agent_rl=$PWD/dataset/rl/agentrl_rl_30k.parquet
+# aime 未下载（数学评测）
+# aime 未下载（数学评测）
 model_path=Qwen/Qwen3.5-9B
 
 train_files="['$open_agent_rl']"
-test_files="['$aime_2025', '$aime_2024']"
+test_files="['$PWD/dataset/eval/livecodebench/lcb_v6_2502_2505.parquet']"
 
 # tool
 function_tool_path=recipe/code_agent/code_interpreter_tool.py
