@@ -188,43 +188,33 @@ bash scripts/download_qwen3.5_9b.sh
 ### 准备数据
 
 ```bash
-# 训练数据已就位于 dataset/（清单见 dataset/README.md）；如需重建：
-python data/build_code_sft_data.py --output dataset/sft/code_sft_2k.parquet
-python data/build_code_rl_data.py  --output dataset/rl/apps_rl_all.parquet
+# 运行时整合：把 dataset/ 中全部训练数据（code SFT + swe_zero + apps +
+# Open-AgentRL-30K + SWE-Gym）合并为统一格式到 dataset/train/（幂等）
+python3 data/build_train_data.py --stage all
 ```
+
+- **SFT 统一数据**（~32 万条）：code_sft_2k + agentrl_sft_3k + swe_zero 全量 OpenHands 轨迹，均为结构化 tool_calls 格式，每行自带 tools 工具集
+- **RL 统一数据**（~3.6 万题）：apps（code 5K）+ Open-AgentRL-30K（math 22.8K + science 3K + code 4.3K）+ SWE-Gym-Verified（仓库级 1,083 题，sha256 校验重建），每行经 `extra_info.tool_selection` 只暴露自己的工具
+- 训练脚本启动时会自动调用该整合脚本（输出未过期则秒过）；`dataset/eval/` 是评测基准（HumanEval/MBPP/LiveCodeBench），**不参与训练**——训练它们会让评测失去意义
 
 ### 训练
 
 ```bash
-# 阶段一：SFT 冷启动（LoRA，Qwen3.5-9B，verl 0.10.0）
-bash recipe/code_agent/qwen3.5_9b_sft.sh
+# 阶段一：SFT 冷启动（LoRA，Qwen3.5-9B，verl 0.10.0，全部数据）
+bash recipe/qwen3.5_9b_sft.sh
 
 # 合并 LoRA 权重（RL 阶段用全量微调，需先合并）
-python recipe/demystify/merge_lora.py \
+python recipe/merge_lora.py \
     --base Qwen/Qwen3.5-9B \
     --adapter checkpoints/code-agent-sft-lora \
-    --output checkpoints/code-agent-sft-merged
+    --output checkpoints/sft-merged
 
-# 阶段二：GRPO RL 训练（全量微调）
-bash recipe/code_agent/grpo_tcr_qwen3.5_9b.sh
+# 阶段二：GRPO RL 训练（全量微调，code + math + SWE 混合数据）
+# 前提：训练节点有 Docker（SWE 任务的 rollout 容器与判分容器）
+bash recipe/grpo_tcr_qwen3.5_9b.sh
 ```
 
-### SWE 仓库级智能体（可选第二条线）
-
-函数级任务（上述）之外，项目同时支持仓库级 SWE 任务（修复真实 GitHub issue）：
-
-```bash
-# 数据已就位于 dataset/（swe_sft.parquet / swe_gym_rl.parquet，重建命令见 data/readme.md）
-# 前提：训练节点有 Docker（rollout 与判分都跑在 swe-bench 任务镜像里）
-
-# SWE SFT 冷启动（swe_zero 轨迹，LoRA）
-bash recipe/swe_agent/qwen3.5_9b_sft_swe.sh
-
-# 合并 LoRA 后 SWE RL（GRPO+TCR，全量微调）
-bash recipe/swe_agent/grpo_tcr_qwen3.5_9b_swe.sh
-```
-
-SWE 链路说明：工具 `execute_bash` / `str_replace_editor` 运行在每条轨迹独立启动的 Docker 容器中（任务镜像来自 `ground_truth.image`）；模型最终调用 `submit` 工具提交 patch；奖励函数在一次性容器中按 swe-bench 官方语义（先 test_patch 再 model patch，逐测试判定 FAIL_TO_PASS/PASS_TO_PASS）打分。
+RL 混合判分（[recipe/reward.py](recipe/reward.py) 按 data_source 分派）：code → 本地测试用例执行（含反破解/超长惩罚）；math/science → `\boxed{}` 严格匹配；SWE → Docker 容器内按 swe-bench 语义跑 F2P/P2P 测试。GRPO 组内归一化天然兼容不同任务的奖励尺度。
 
 ### 评测
 
@@ -236,22 +226,19 @@ SWE 链路说明：工具 `execute_bash` / `str_replace_editor` 运行在每条�
 
 ```
 ├── verl/                    # verl 0.10.0 框架（已升级 + 恢复 livecodebench 评测）
-├── recipe/
-│   ├── code_agent/          # code 智能体 recipe：code_interpreter 工具 + SFT/RL 脚本
-│   │   ├── code_interpreter_tool.py   # @function_tool 代码沙盒（本地 subprocess）
-│   │   ├── code_reward.py             # RL 奖励函数（含反破解/超长惩罚）
-│   │   ├── qwen3.5_9b_sft.sh          # SFT（LoRA，verl sft_trainer）
-│   │   └── grpo_tcr_qwen3.5_9b.sh     # RL（GRPO+TCR，全量微调）
-│   ├── swe_agent/           # SWE 仓库级智能体 recipe（Docker 沙盒）
-│   │   ├── swe_tools.py               # execute_bash / str_replace_editor（BaseTool，per-轨迹容器）
-│   │   ├── submit_tool.py             # submit 工具（最终 patch 提交）
-│   │   ├── swe_agent_loop.py          # 自定义 agent loop（任务元信息注入 + 容器清理）
-│   │   ├── reward.py                  # SWE 奖励（Docker 内跑测试，swe-bench 语义）
-│   │   ├── qwen3.5_9b_sft_swe.sh      # SWE SFT（swe_zero 轨迹，LoRA）
-│   │   └── grpo_tcr_qwen3.5_9b_swe.sh # SWE RL（swe_gym_rl，GRPO+TCR）
-│   └── demystify/           # Open-AgentRL 参考 recipe（含 merge_lora.py / eval 脚本）
-├── data/                    # 数据构造脚本（build_code_* / build_swe_* 等）
-├── dataset/                 # 训练/评测数据（sft/ rl/ eval/，不入 git）
+├── recipe/                  # 训练代码（扁平结构）
+│   ├── qwen3.5_9b_sft.sh          # SFT（LoRA，全部数据，verl sft_trainer）
+│   ├── grpo_tcr_qwen3.5_9b.sh     # RL（GRPO+TCR，全量微调，code+math+SWE 混合）
+│   ├── merge_lora.py              # LoRA 权重合并（RL 前必备）
+│   ├── reward.py                  # 统一奖励（按 data_source 分派 code/math/SWE）
+│   ├── function_tools.py          # code_interpreter + submit 工具（@function_tool）
+│   ├── swe_tools.py               # execute_bash / str_replace_editor（BaseTool，Docker）
+│   ├── swe_agent_loop.py          # SWE agent loop（任务元信息注入 + 容器清理）
+│   ├── tool_schemas.py            # 工具 schema（唯一来源，SFT 数据与 rollout 共用）
+│   ├── swe_tool_config.yaml       # BaseTool 注册（tool_config_path）
+│   └── swe_agent_loop.yaml        # 自定义 agent loop 注册
+├── data/                    # 数据脚本（build_train_data.py 运行时整合全部数据）
+├── dataset/                 # 原始训练/评测数据（sft/ rl/ eval/ train/，不入 git）
 ├── docs/                    # 文档
 └── docker/                  # 容器
 ```

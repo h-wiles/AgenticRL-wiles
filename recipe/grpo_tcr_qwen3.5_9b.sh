@@ -2,20 +2,19 @@
 set -x
 
 # ============================================================================
-# RL Training (SWE): GRPO + TCR on a SWE agent, Qwen3.5-9B, 4x48GB.
+# RL Training: GRPO + TCR on Qwen3.5-9B with ALL training data (unified).
 #
-# 与 code_agent RL 的差异（SWE 仓库级任务的专用链路）：
-#   - 数据：dataset/rl/swe_gym_rl.parquet（SWE-Gym-Verified 重建版，见
-#     data/build_swe_rl_data.py）
-#   - 工具：execute_bash + str_replace_editor（BaseTool，per-trajectory Docker
-#     容器，工具注册见 swe_tool_config.yaml）+ submit（FunctionTool）
-#   - agent loop：recipe/swe_agent/swe_agent_loop.py 注册的 "swe_agent"
-#     （数据行 agent_name 路由；向工具注入 instance_id/image 等任务元信息）
-#   - 奖励：recipe/swe_agent/reward.py —— 解析 submit patch，Docker 容器内
-#     按 swe-bench 语义跑 FAIL_TO_PASS/PASS_TO_PASS 测试
+# 数据：dataset/train/rl/ 分片（运行时由 data/build_train_data.py 整合）：
+#   - apps_rl_all（code, 5K）        → code_interpreter 工具，test_cases 判分
+#   - agentrl_rl_30k（math 22.8K + science 3K + code 4.3K）
+#                                    → code_interpreter 工具，boxed/code_math 判分
+#   - swe_gym_verified（仓库级 1,083）→ execute_bash + str_replace_editor，
+#                                      Docker 容器内 swe-bench 语义判分
+#   每行通过 extra_info.tool_selection 只暴露自己的工具；swe 行经自定义
+#   SweAgentLoop（agent_name 路由）获得任务元信息与容器生命周期管理。
 #
 # 前置要求：
-#   - 训练节点有 Docker，且能拉取 swe-bench 任务镜像（ground_truth 的 image 字段）
+#   - 训练节点有 Docker（swe 行的 rollout 容器与判分容器）
 #   - Qwen3.5 GatedDeltaNet：flash-linear-attention (FLA) 必需（SP>1），flash-attn 必需
 #
 # 流程：SFT LoRA -> merge_lora.py 合并 -> 本脚本全量微调
@@ -24,19 +23,21 @@ set -x
 export VLLM_USE_V1=1
 export PYTHONPATH=$PWD:${PYTHONPATH:-}
 
-# ==================== Paths (EDIT THESE) ====================
-SFT_MODEL_PATH=/path/to/Qwen3.5-9B-swe-agent-sft-merged
-TRAIN_DATA=$PWD/dataset/rl/swe_gym_rl.parquet
-VAL_DATA=$PWD/dataset/rl/swe_gym_rl.parquet
+# 运行时整合数据（幂等）
+python3 data/build_train_data.py --stage rl
 
-FUNCTION_TOOL_PATH=recipe/swe_agent/submit_tool.py
-TOOL_CONFIG_PATH=recipe/swe_agent/swe_tool_config.yaml
-AGENT_LOOP_CONFIG_PATH=recipe/swe_agent/swe_agent_loop.yaml
-REWARD_PATH=recipe/swe_agent/reward.py
+# ==================== Paths (EDIT THESE) ====================
+SFT_MODEL_PATH=/path/to/Qwen3.5-9B-sft-merged
+TRAIN_FILES=$(python3 -c "import glob; print(str(sorted(glob.glob('$PWD/dataset/train/rl/*.parquet'))))")
+
+FUNCTION_TOOL_PATH=recipe/function_tools.py
+TOOL_CONFIG_PATH=recipe/swe_tool_config.yaml
+AGENT_LOOP_CONFIG_PATH=recipe/swe_agent_loop.yaml
+REWARD_PATH=recipe/reward.py
 
 # ==================== Wandb ====================
-PROJECT_NAME=swe-agent-evolution
-EXPERIMENT_NAME=GRPO-TCR-Qwen3.5-9B-swe-full-4x48G
+PROJECT_NAME=agentrl-evolution
+EXPERIMENT_NAME=GRPO-TCR-Qwen3.5-9B-full-4x48G
 DEFAULT_LOCAL_DIR=$PWD/checkpoints/$EXPERIMENT_NAME
 
 # ==================== Algorithm: GRPO + TCR ====================
@@ -56,13 +57,13 @@ OVERLONG_BUFFER_LEN=2048
 OVERLONG_PENALTY_FACTOR=1.0
 
 # ==================== Multi-turn Agent Settings ====================
-MAX_TURNS=15                                 # SWE 轨迹比函数级任务长得多
-MAX_PROMPT_LENGTH=8192                       # 问题描述可达 ~4K token
+MAX_TURNS=15                                 # swe 轨迹长；code/math 行自然提前结束
+MAX_PROMPT_LENGTH=8192                       # swe 问题描述可达 ~4K token
 MAX_RESPONSE_LENGTH=24576
 
 # ==================== Training Hyperparameters (4x48GB, full FT) ====================
 ACTOR_LR=1e-6
-TRAIN_BATCH_SIZE=32                          # SWE 轨迹长，batch 调小
+TRAIN_BATCH_SIZE=32                          # 长轨迹，batch 调小
 PPO_MINI_BATCH_SIZE=8
 N_RESP_PER_PROMPT=8
 N_RESP_PER_PROMPT_VAL=8
@@ -86,8 +87,8 @@ python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=$ADV_ESTIMATOR \
     algorithm.use_kl_in_reward=$USE_KL_IN_REWARD \
     algorithm.kl_ctrl.kl_coef=$KL_COEF \
-    data.train_files="['$TRAIN_DATA']" \
-    data.val_files="['$VAL_DATA']" \
+    data.train_files="$TRAIN_FILES" \
+    data.val_files="$TRAIN_FILES" \
     data.return_raw_chat=True \
     data.train_batch_size=$TRAIN_BATCH_SIZE \
     data.max_prompt_length=$MAX_PROMPT_LENGTH \
@@ -119,7 +120,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.name=vllm \
     actor_rollout_ref.rollout.mode=async \
     actor_rollout_ref.rollout.tensor_model_parallel_size=$INFER_TP \
-    actor_rollout_ref.rollout.agent.default_agent_loop=swe_agent \
+    actor_rollout_ref.rollout.agent.default_agent_loop=tool_agent \
     actor_rollout_ref.rollout.agent.agent_loop_config_path=$AGENT_LOOP_CONFIG_PATH \
     actor_rollout_ref.rollout.multi_turn.enable=True \
     actor_rollout_ref.rollout.multi_turn.max_user_turns=$MAX_TURNS \

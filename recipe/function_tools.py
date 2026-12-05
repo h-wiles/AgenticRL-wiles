@@ -126,3 +126,15 @@ def code_interpreter(code: str) -> str:
     code = "\n".join(lines)
 
     return _execute_code(code, DEFAULT_TIMEOUT)
+
+
+@function_tool("submit")
+def submit(patch: str) -> str:
+    """Submit your final patch when you are confident the issue is resolved.
+
+    Args:
+        patch: The complete git diff of all your changes to /testbed (run `cd /testbed && git diff` to get it).
+    """
+    if not patch or not patch.strip():
+        return "Error: empty patch — run `cd /testbed && git diff` and submit the full diff."
+    return f"Patch received ({len(patch)} chars). Submission recorded — stop using tools and end the conversation now."
