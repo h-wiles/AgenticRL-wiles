@@ -5,19 +5,19 @@ datasets
 dill
 flash-attn
 hydra-core
-liger-kernel
-numpy<2.0.0
+liger-kernel==0.8.4
+numpy>=2.0.0
 pandas
 peft
 pyarrow>=19.0.0
 pybind11
 pylatexenc
 pre-commit
-ray[default]
-tensordict>=0.8.0,<=0.9.1,!=0.9.0
+ray[default]>=2.41.0
+tensordict>=0.8.0,<=0.10.0,!=0.9.0
 torchdata
-transformers
-# vllm==0.8.4
+transformers>=5.5.3,!=5.6.0,<5.19
+# vllm>=0.18.0  (installed separately; keep in sync with verl 0.10.0)
 wandb
 packaging>=20.0
 uvicorn

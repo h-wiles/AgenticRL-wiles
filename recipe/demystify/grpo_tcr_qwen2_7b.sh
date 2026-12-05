@@ -13,7 +13,7 @@ MODEL_PATH=${MODEL_PATH:-/path/to/your/model/Qwen2.5-Coder-7B-SFT-merged}
 train_files="['$TRAIN_DATA']"
 test_files="['$EVAL_DATA']"
 
-tool_config_path=recipe/demystify/sandbox_fusion_tool_config.yaml
+function_tool_path=recipe/code_agent/code_interpreter_tool.py
 
 project_name=demystify-agentic-rl
 experiment_name=GRPO-TCR-Qwen2.5-Coder-7B-4x48G
@@ -113,8 +113,8 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.multi_turn.enable=True \
     actor_rollout_ref.rollout.multi_turn.max_user_turns=$max_turns \
     actor_rollout_ref.rollout.multi_turn.max_assistant_turns=$max_turns \
-    actor_rollout_ref.rollout.multi_turn.tool_config_path=$tool_config_path \
-    actor_rollout_ref.rollout.multi_turn.format=hermes \
+    actor_rollout_ref.rollout.multi_turn.function_tool_path=$function_tool_path \
+    actor_rollout_ref.rollout.multi_turn.format=qwen3_coder \
     actor_rollout_ref.rollout.gpu_memory_utilization=$gpu_memory_utilization \
     actor_rollout_ref.rollout.max_model_len=$max_model_len \
     actor_rollout_ref.rollout.max_num_batched_tokens=$max_num_batched_tokens \

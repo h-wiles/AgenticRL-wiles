@@ -15,18 +15,16 @@ SAVE_PATH=${SAVE_PATH:-$DATA_ROOT/checkpoint/$experiment_name}
 
 torchrun --nnodes=$nnodes \
      --nproc_per_node=$nproc_per_node \
-     -m verl.trainer.fsdp_sft_trainer \
+     -m verl.trainer.sft_trainer \
     data.train_files=$TRAIN_DATA \
     data.val_files=$EVAL_DATA \
     data.max_length=32768 \
     data.truncation=right \
     data.train_batch_size=16 \
     data.micro_batch_size_per_gpu=2 \
-    data.multiturn.enable=true \
-    data.multiturn.messages_key=messages \
-    data.multiturn.tools_key=tools \
-    model.partial_pretrain=$MODEL_PATH \
-    model.strategy=fsdp \
+    data.messages_key=messages \
+    data.tools_key=tools \
+    model.path=$MODEL_PATH \
     model.lora_rank=32 \
     model.lora_alpha=32 \
     model.target_modules=all-linear \
@@ -37,5 +35,5 @@ torchrun --nnodes=$nnodes \
     trainer.logger='["console","wandb"]' \
     trainer.total_epochs=3 \
     trainer.save_freq=100 \
-    ulysses_sequence_parallel_size=4 \
-    use_remove_padding=true
+    engine.ulysses_sequence_parallel_size=4 \
+    model.use_remove_padding=true

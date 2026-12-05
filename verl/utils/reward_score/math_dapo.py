@@ -163,7 +163,10 @@ def normalize_final_answer(final_answer: str) -> str:
 
 
 def is_correct_minerva(
-    solution_str: str, gt: str, gt_need_extract: bool = False, answer_pattern: str = r"(?i)Answer\s*:\s*([^\n]+)"
+    solution_str: str,
+    gt: str,
+    gt_need_extract: bool = False,
+    answer_pattern: str = r"(?i)(?:\*\*Answer(?:\*\*\s*:|\s*:\*\*)|(?<!\*)Answer\s*:)\s*([^\n]+)",
 ) -> tuple[bool, str]:
     """Check if the solution is correct according to Minerva criteria.
 
@@ -176,7 +179,7 @@ def is_correct_minerva(
     Returns:
         Tuple of (is_correct, normalized_prediction)
     """
-    # Extract answer from solution
+    # A bold Markdown label (**Answer:** 16) must not add its closing ** to the answer.
     match = re.findall(answer_pattern, solution_str)
     extracted_answer = match[-1] if match else "[INVALID]"
     pred = normalize_final_answer(extracted_answer)
@@ -235,7 +238,14 @@ def verify(
         correct, pred = is_correct_strict_box(solution_str, answer, pause_tokens_index)
         return correct == 1, pred
 
+    # Prefer Minerva (`Answer: ...`); fall back to `\boxed{}` when it fails.
     correct, pred = is_correct_minerva(solution_str, answer)
+    if pred != "[INVALID]":
+        return correct, pred
+
+    box_correct, box_pred = is_correct_strict_box(solution_str, answer, pause_tokens_index)
+    if box_pred is not None:
+        return box_correct == 1, box_pred
     return correct, pred
 
 
@@ -258,26 +268,15 @@ def compute_score(
     """
     # Limit solution length for efficiency
     solution_str = solution_str[-300:]  # The longest answer in MATH-500 has 159 characters
-    # Verify the solution
+
+    # Verify the solution (Minerva first, then `\boxed{}` fallback unless strict_box_verify)
     correct, pred = verify(solution_str, ground_truth, strict_box_verify, pause_tokens_index)
 
     reward = 1.0 if correct else -1.0
     acc = correct
-## sd
+
     return {
         "score": reward,
         "acc": acc,
         "pred": pred,
     }
-
-if __name__ == "__main__":
-    import ast
-    math_response= "I need to find the radius of a circle given information about its area and circumference.\nLet me set up the problem with the given information.\nGiven information:\n- Area of circle = \$x\$ square units\n- Circumference of circle = \$y\$ units\n- \$x + y = 80\pi\$\nLet \$r\$ be the radius of the circle.\nUsing the formulas for area and circumference:\n- Area: \$x = \pi r^2\$\n- Circumference: \$y = 2\pi r\$\nSubstituting into the given equation:\n\$x + y = 80\pi\$\n\$\pi r^2 + 2\pi r = 80\pi\$\nI can factor out \$\pi\$ from the left side:\n\$\pi(r^2 + 2r) = 80\pi\$\nDividing both sides by \$\pi\$:\n\$r^2 + 2r = 80\$\nRearranging to standard form:\n\$r^2 + 2r - 80 = 0\$\nNow I'll solve this quadratic equation using the quadratic formula or factoring.\nLooking for two numbers that multiply to \$-80\$ and add to \$2\$:\n- The numbers are \$10\$ and \$-8\$ since \$10 \times (-8) = -80\$ and \$10 + (-8) = 2\$\nSo I can factor:\n\$(r + 10)(r - 8) = 0\$\nThis gives me:\n\$r + 10 = 0\$ or \$r - 8 = 0\$\n\$r = -10\$ or \$r = 8\$\nSince the radius must be positive, \$r = 8\$.\nLet me verify this answer:\n- Area: \$x = \pi(8)^2 = 64\pi\$\n- Circumference: \$y = 2\pi(8) = 16\pi\$\n- Sum: \$x + y = 64\pi + 16\pi = 80\pi\$ ✓\nTherefore, the radius of the circle is \\boxed{B} units."
-    # gt = ast.literal_eval("[\'8\']")
-    # gt = gt[0]
-    gt = '\\boxed{B}'
-    print(gt)
-    boxed = last_boxed_only_string(math_response)
-    # print('Boxed:',boxed)
-    math_score = compute_score(math_response, gt,strict_box_verify=True)
-    print(math_score)
