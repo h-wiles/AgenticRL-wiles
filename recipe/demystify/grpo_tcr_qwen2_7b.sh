@@ -6,8 +6,8 @@ export VLLM_USE_V1=1
 # TRAIN_DATA must be in the Open-AgentRL / demystify format:
 #   prompt (chat messages), data_source, reward_model, extra_info
 # Keep HumanEval out of the training file; use it only for evaluation.
-TRAIN_DATA=${TRAIN_DATA:-/path/to/your/dataset/Open-AgentRL-30K.parquet}
-EVAL_DATA=${EVAL_DATA:-/path/to/your/dataset/aime2024/aime_2024_problems.parquet}
+TRAIN_DATA=${TRAIN_DATA:-$PWD/dataset/rl/agentrl_rl_30k.parquet}
+EVAL_DATA=${EVAL_DATA:-$PWD/dataset/eval/livecodebench/lcb_v6_2502_2505.parquet}
 MODEL_PATH=${MODEL_PATH:-Qwen/Qwen3.5-9B}
 
 train_files="['$TRAIN_DATA']"

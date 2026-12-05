@@ -2,9 +2,9 @@
 
 export VLLM_USE_V1=1
 # ================= data/model/tool =================
-open_agent_rl=/path/to/your/dataset/Gen-Verse/Open-AgentRL-30K/Open-AgentRL-30K.parquet
+open_agent_rl=$PWD/dataset/rl/agentrl_rl_30k.parquet
 model_path=Qwen/Qwen3.5-9B
-livecodebench=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/livecodebench-v6/lcb_v6_2502_2505.parquet
+livecodebench=$PWD/dataset/eval/livecodebench/lcb_v6_2502_2505.parquet
 train_files="['$open_agent_rl']"
 test_files="['$livecodebench']"
 
