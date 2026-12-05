@@ -169,6 +169,11 @@ pip install -r requirements.txt
 pip install -e .[vllm]      # 或按需 verl[sglang]
 ```
 
+> **Qwen3.5 GatedDeltaNet 特别注意**（已验证 verl 0.10.0 源码）：
+> - `flash-linear-attention`（FLA）**必需**——`ulysses_sequence_parallel_size>1` 时 verl 会把 `cp_context` 传给 GDN 内核，transformers 的纯 torch 内核不支持该参数（会抛 `NotImplementedError`）
+> - `flash-attn` 必需（full-attention 层用）；`causal-conv1d` 可选（加速）
+> - 若不想装 FLA，可把脚本里 `ulysses_sequence_parallel_size` 改为 `1`（更慢但纯 torch 可跑）
+
 > 国内网络用镜像源：`HF_ENDPOINT=https://hf-mirror.com`，pypi 用清华/阿里镜像（见 `dataset/README.md`）。
 
 ### 准备数据
@@ -222,7 +227,7 @@ bash recipe/code_agent/grpo_tcr_qwen3.5_9b.sh
 
 ### HumanEval (pass@1, 零样本)
 
-待 Qwen3.5-9B 训练完成后实测。参考基线：Qwen2.5-Coder-7B-Instruct 官方 pass@1 ≈ 71%。
+待 Qwen3.5-9B 训练完成后实测。
 
 ### 涌现行为分析
 

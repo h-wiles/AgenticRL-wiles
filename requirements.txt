@@ -18,6 +18,13 @@ tensordict>=0.8.0,<=0.10.0,!=0.9.0
 torchdata
 transformers>=5.5.3,!=5.6.0,<5.19
 # vllm>=0.18.0  (installed separately; keep in sync with verl 0.10.0)
+
+# ── Qwen3.5 GatedDeltaNet 训练内核（4×48G 必需）────────────────────────
+# Ulysses SP>1 时 verl 的 GDN 前向需要 FLA 的 cp_context 支持
+# （transformers 的纯 torch 内核没有该参数，SP>1 会抛 NotImplementedError）
+flash-linear-attention>=0.6.0
+# 可选：conv1d 加速内核（transformers 检测到 causal_conv1d 包会自动启用）
+causal-conv1d
 wandb
 packaging>=20.0
 uvicorn

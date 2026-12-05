@@ -8,7 +8,7 @@ export VLLM_USE_V1=1
 # Keep HumanEval out of the training file; use it only for evaluation.
 TRAIN_DATA=${TRAIN_DATA:-/path/to/your/dataset/Open-AgentRL-30K.parquet}
 EVAL_DATA=${EVAL_DATA:-/path/to/your/dataset/aime2024/aime_2024_problems.parquet}
-MODEL_PATH=${MODEL_PATH:-/path/to/your/model/Qwen2.5-Coder-7B-SFT-merged}
+MODEL_PATH=${MODEL_PATH:-Qwen/Qwen3.5-9B}
 
 train_files="['$TRAIN_DATA']"
 test_files="['$EVAL_DATA']"
@@ -16,7 +16,7 @@ test_files="['$EVAL_DATA']"
 function_tool_path=recipe/code_agent/code_interpreter_tool.py
 
 project_name=demystify-agentic-rl
-experiment_name=GRPO-TCR-Qwen2.5-Coder-7B-4x48G
+experiment_name=GRPO-TCR-Qwen3.5-9B-4x48G
 default_local_dir=${SAVE_PATH:-$PWD/checkpoint/$experiment_name}
 
 # ================= algorithm =================
@@ -100,7 +100,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.ppo_mini_batch_size=$ppo_mini_batch_size \
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$actor_max_token_len_per_gpu \
-    actor_rollout_ref.actor.ulysses_sequence_parallel_size=$train_sp \
+    actor_rollout_ref.actor.fsdp_config.ulysses_sequence_parallel_size=$train_sp \
     actor_rollout_ref.actor.fsdp_config.param_offload=$offload \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=$offload \
     actor_rollout_ref.actor.entropy_from_logits_with_chunking=True \

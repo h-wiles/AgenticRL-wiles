@@ -3,11 +3,11 @@ set -x
 nnodes=1
 nproc_per_node=1
 project_name=demystify-agentic-rl
-experiment_name=qwen3-4b-ra-sft
+experiment_name=qwen3.5-9b-ra-sft
 DATA_ROOT=${DATA_ROOT:-$PWD}
 TRAIN_DATA=/Users/wiles/projects/AgentRL-wiles/dataset/full_sft_3k_shuffled_v4.parquet
 EVAL_DATA=/Users/wiles/projects/AgentRL-wiles/dataset/full_sft_3k_shuffled_v4.parquet
-MODEL_PATH=/Users/wiles/.cache/huggingface/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554/
+MODEL_PATH=Qwen/Qwen3.5-9B
 SAVE_PATH=/Users/wiles/projects/AgentRL-wiles/checkpoint/checkpoint/$experiment_name
 torchrun --nnodes=$nnodes \
      --nproc_per_node=$nproc_per_node \

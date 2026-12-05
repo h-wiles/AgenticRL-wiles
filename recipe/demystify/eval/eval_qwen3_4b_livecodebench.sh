@@ -3,7 +3,7 @@
 export VLLM_USE_V1=1
 # ================= data/model/tool =================
 open_agent_rl=/path/to/your/dataset/Gen-Verse/Open-AgentRL-30K/Open-AgentRL-30K.parquet
-model_path=/path/to/your/model/
+model_path=Qwen/Qwen3.5-9B
 livecodebench=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/livecodebench-v6/lcb_v6_2502_2505.parquet
 train_files="['$open_agent_rl']"
 test_files="['$livecodebench']"
@@ -13,7 +13,7 @@ function_tool_path=recipe/code_agent/code_interpreter_tool.py
 
 # wandb
 project_name=demystify-agentic-rl
-experiment_name=grpo-tcr-qwen3-4b-lcb
+experiment_name=grpo-tcr-qwen3.5-9b-lcb
 default_local_dir=/data_storage/yzc/models/checkpoint/$experiment_name
 
 # ================= algorithm =================
@@ -106,7 +106,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.use_dynamic_bsz=True \
     actor_rollout_ref.actor.ppo_mini_batch_size=$ppo_mini_batch_size \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$actor_max_token_len_per_gpu \
-    actor_rollout_ref.actor.ulysses_sequence_parallel_size=$train_sp \
+    actor_rollout_ref.actor.fsdp_config.ulysses_sequence_parallel_size=$train_sp \
     actor_rollout_ref.actor.fsdp_config.param_offload=$offload \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=$offload \
     actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=$log_prob_max_token_len_per_gpu \

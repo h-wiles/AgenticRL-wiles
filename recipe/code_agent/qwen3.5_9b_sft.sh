@@ -14,12 +14,15 @@ set -x
 #   - ulysses_sequence_parallel_size -> engine.ulysses_sequence_parallel_size
 #   - use_remove_padding       -> model.use_remove_padding
 #
-# ⚠️ DATA FORMAT WARNING:
-#   Qwen3.5 emits tool calls in XML (<tool_call>/<function=...>/<parameter=...>).
-#   The current code_sft_2k.parquet / agentrl_sft_3k.parquet teach an *implicit*
-#   markdown tool-call style (assistant writes ```python```, then a `tool` role
-#   reply), NOT the structured XML format. For the SFT stage to actually teach
-#   Qwen3.5 to call tools, regenerate this data in qwen3_coder XML format first.
+# 数据格式说明：
+#   Qwen3.5 的 XML 工具调用由 chat template 从结构化 tool_calls 字段渲染。
+#   dataset/sft/ 下的 code_sft_2k.parquet（已转换）和 agentrl_sft_3k.parquet（官方）
+#   均为结构化 tool_calls 格式，可直接使用。
+#
+# ⚠️ Qwen3.5 GatedDeltaNet kernel requirements (verified against verl 0.10.0):
+#   - flash-linear-attention (FLA) is REQUIRED when engine.ulysses_sequence_parallel_size > 1
+#     (transformers' pure-torch GDN kernel lacks cp_context support -> NotImplementedError)
+#   - flash-attn for the full-attention layers; causal-conv1d optional (faster conv1d)
 # ============================================================================
 
 # ==================== Paths (EDIT THESE) ====================

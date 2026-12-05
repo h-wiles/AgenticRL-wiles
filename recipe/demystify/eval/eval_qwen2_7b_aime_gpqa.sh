@@ -6,7 +6,7 @@ open_agent_rl=/path/to/your/dataset/Gen-Verse/Open-AgentRL-30K/Open-AgentRL-30K.
 gpqa_diamond=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/gpqa-diamond/gpqa_diamond.parquet
 aime_2024=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2024/aime_2024_problems.parquet
 aime_2025=/path/to/your/dataset/Gen-Verse/Open-AgentRL-Eval/aime2025/aime_2025_problems.parquet
-model_path=/path/to/your/models/
+model_path=Qwen/Qwen3.5-9B
 
 train_files="['$open_agent_rl']"
 test_files="['$gpqa_diamond','$aime_2024','$aime_2025']"
@@ -16,7 +16,7 @@ function_tool_path=recipe/code_agent/code_interpreter_tool.py
 
 # wandb
 project_name=demystify-agentic-rl
-experiment_name=grpo-tcr-qwen2.5-7b-aime-gpqa
+experiment_name=grpo-tcr-qwen3.5-9b-aime-gpqa
 default_local_dir=/data_storage/yzc/models/checkpoint/$experiment_name
 
 # ================= algorithm =================
@@ -109,7 +109,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.use_dynamic_bsz=True \
     actor_rollout_ref.actor.ppo_mini_batch_size=$ppo_mini_batch_size \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$actor_max_token_len_per_gpu \
-    actor_rollout_ref.actor.ulysses_sequence_parallel_size=$train_sp \
+    actor_rollout_ref.actor.fsdp_config.ulysses_sequence_parallel_size=$train_sp \
     actor_rollout_ref.actor.fsdp_config.param_offload=$offload \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=$offload \
     actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=$log_prob_max_token_len_per_gpu \

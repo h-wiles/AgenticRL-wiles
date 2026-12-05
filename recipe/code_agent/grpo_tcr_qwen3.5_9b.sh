@@ -4,13 +4,20 @@ set -x
 # ============================================================================
 # RL Training: GRPO + TCR on a code agent, Qwen3.5-9B, 4x48GB.
 #
-# verl 0.10.0 + Qwen3.5-9B adaptations vs. the old Qwen2.5-Coder-7B script:
+# verl 0.10.0 + Qwen3.5-9B 适配要点：
 #   - multi_turn.format=qwen3_coder   (Qwen3.5 emits XML <tool_call>, not hermes)
 #   - multi_turn.function_tool_path   (new @function_tool mechanism; the old
 #                                      tool_config_path yaml + CodeSandboxTool
 #                                      class were removed in verl 0.10.0)
 #   - actor_rollout_ref.model.lora_rank=0  (RL = full fine-tune; SFT is LoRA and
 #                                      must be merged first, see merge_lora.py)
+#
+# Qwen3.5 GatedDeltaNet kernel requirements (verified against verl 0.10.0):
+#   - flash-linear-attention (FLA) is REQUIRED: with Ulysses SP > 1 verl passes
+#     cp_context to chunk_gated_delta_rule, and transformers' pure-torch kernel
+#     does not accept it (NotImplementedError without FLA).
+#   - flash-attn for the full-attention layers (attn_implementation=fa2).
+#   - causal-conv1d (optional, faster conv1d).
 #
 # Architecture:
 #   - GRPO (no critic) ~40% VRAM savings vs PPO
@@ -120,7 +127,7 @@ python3 -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.use_dynamic_bsz=True \
     actor_rollout_ref.actor.ppo_mini_batch_size=$PPO_MINI_BATCH_SIZE \
     actor_rollout_ref.actor.ppo_max_token_len_per_gpu=$ACTOR_MAX_TOKEN_LEN_PER_GPU \
-    actor_rollout_ref.actor.ulysses_sequence_parallel_size=$TRAIN_SP \
+    actor_rollout_ref.actor.fsdp_config.ulysses_sequence_parallel_size=$TRAIN_SP \
     actor_rollout_ref.actor.fsdp_config.param_offload=$OFFLOAD \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=$OFFLOAD \
     actor_rollout_ref.ref.log_prob_max_token_len_per_gpu=$LOG_PROB_MAX_TOKEN_LEN_PER_GPU \
