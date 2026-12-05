@@ -209,6 +209,23 @@ python recipe/demystify/merge_lora.py \
 bash recipe/code_agent/grpo_tcr_qwen3.5_9b.sh
 ```
 
+### SWE 仓库级智能体（可选第二条线）
+
+函数级任务（上述）之外，项目同时支持仓库级 SWE 任务（修复真实 GitHub issue）：
+
+```bash
+# 数据已就位于 dataset/（swe_sft.parquet / swe_gym_rl.parquet，重建命令见 data/readme.md）
+# 前提：训练节点有 Docker（rollout 与判分都跑在 swe-bench 任务镜像里）
+
+# SWE SFT 冷启动（swe_zero 轨迹，LoRA）
+bash recipe/swe_agent/qwen3.5_9b_sft_swe.sh
+
+# 合并 LoRA 后 SWE RL（GRPO+TCR，全量微调）
+bash recipe/swe_agent/grpo_tcr_qwen3.5_9b_swe.sh
+```
+
+SWE 链路说明：工具 `execute_bash` / `str_replace_editor` 运行在每条轨迹独立启动的 Docker 容器中（任务镜像来自 `ground_truth.image`）；模型最终调用 `submit` 工具提交 patch；奖励函数在一次性容器中按 swe-bench 官方语义（先 test_patch 再 model patch，逐测试判定 FAIL_TO_PASS/PASS_TO_PASS）打分。
+
 ### 评测
 
 ```bash
@@ -220,13 +237,20 @@ bash recipe/code_agent/grpo_tcr_qwen3.5_9b.sh
 ```
 ├── verl/                    # verl 0.10.0 框架（已升级 + 恢复 livecodebench 评测）
 ├── recipe/
-│   ├── code_agent/          # 本项目主 recipe：code_interpreter 工具 + SFT/RL 脚本
+│   ├── code_agent/          # code 智能体 recipe：code_interpreter 工具 + SFT/RL 脚本
 │   │   ├── code_interpreter_tool.py   # @function_tool 代码沙盒（本地 subprocess）
 │   │   ├── code_reward.py             # RL 奖励函数（含反破解/超长惩罚）
 │   │   ├── qwen3.5_9b_sft.sh          # SFT（LoRA，verl sft_trainer）
 │   │   └── grpo_tcr_qwen3.5_9b.sh     # RL（GRPO+TCR，全量微调）
+│   ├── swe_agent/           # SWE 仓库级智能体 recipe（Docker 沙盒）
+│   │   ├── swe_tools.py               # execute_bash / str_replace_editor（BaseTool，per-轨迹容器）
+│   │   ├── submit_tool.py             # submit 工具（最终 patch 提交）
+│   │   ├── swe_agent_loop.py          # 自定义 agent loop（任务元信息注入 + 容器清理）
+│   │   ├── reward.py                  # SWE 奖励（Docker 内跑测试，swe-bench 语义）
+│   │   ├── qwen3.5_9b_sft_swe.sh      # SWE SFT（swe_zero 轨迹，LoRA）
+│   │   └── grpo_tcr_qwen3.5_9b_swe.sh # SWE RL（swe_gym_rl，GRPO+TCR）
 │   └── demystify/           # Open-AgentRL 参考 recipe（含 merge_lora.py / eval 脚本）
-├── data/                    # 数据构造脚本（build_code_sft_data.py / build_code_rl_data.py）
+├── data/                    # 数据构造脚本（build_code_* / build_swe_* 等）
 ├── dataset/                 # 训练/评测数据（sft/ rl/ eval/，不入 git）
 ├── docs/                    # 文档
 └── docker/                  # 容器
