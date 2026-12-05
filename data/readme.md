@@ -1,21 +1,21 @@
-# Dataset
+# data/ — 数据流水线脚本
 
-## Download
+原始数据 → 训练数据的构建链路（产物在 `dataset/`，清单见 dataset/README.md）：
 
-The training data in coding setting is `CodeContests_train`, the evaluation dataset is `LiveBench-ReasonFlux`. You can simply download them by
+| 脚本 | 作用 | 输入 → 输出 |
+|------|------|-------------|
+| `download_data.py` | 下载原始数据 | Gen-Verse 原始 json → `data/` |
+| `preprocess_codecontests.py` | 裁剪测试用例 + 补元信息 | 原始 CodeContests → stdio 格式 json |
+| `build_code_rl_data.py` | 构建 RL 训练数据 | APPS + CodeContests → `dataset/rl/` |
+| `build_code_sft_data.py` | 构建/生成 SFT 冷启动数据 | 题目 → `dataset/sft/` |
+| `convert_sft_format.py` | 旧 markdown 格式 → 结构化 tool_calls | parquet → parquet |
+
+## 重建 RL 数据
+
 ```bash
-# download the evaluation data
-python download_data.py --dataset LiveBench-ReasonFlux
-# download the training data
-python download_data.py --dataset CodeContests_train
+python data/download_data.py CodeContests_train        # 原始 json（curl 直连 hf-mirror，无第三方依赖）
+python data/preprocess_codecontests.py                 # 就地裁剪为 8 条测试
+python data/build_code_rl_data.py --output dataset/rl/apps_rl_all.parquet
 ```
 
-We use Stdio input/output format here. For example, for the task to calculate the sum of a list, the input and output are in the following format:
-```python
-input = "5\n1 2 3 4 5\n"
-output = "15"
-```
-
-## Preprocess Dataset
-
-You need to preprocess the downloaded dataset in `preprocess_data.ipynb`.
+现有训练数据已就位，无需重建；仅当需要重新生成时按上述顺序执行。
