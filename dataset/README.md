@@ -103,7 +103,7 @@ curl -sSL -o dataset/eval/livecodebench/lcb_v6_2502_2505.parquet \
 }
 ```
 
-> ⚠️ `code_sft_2k.parquet`（自建）仍是旧的隐式 markdown 工具调用格式，需重新生成；`agentrl_sft_3k.parquet`（Open-AgentRL 官方）已是结构化 `tool_calls`，无需改动。
+> `code_sft_2k.parquet`（自建）已用 `data/convert_sft_format.py` 从旧的隐式 markdown 转成结构化 `tool_calls`；`agentrl_sft_3k.parquet`（Open-AgentRL 官方）本来就是结构化 `tool_calls`。两者格式一致。
 
 ### RL 数据（`prompt` + `ground_truth` 隐藏测试）
 

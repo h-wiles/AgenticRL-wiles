@@ -13,7 +13,6 @@ outputs/
 runs/
 
 # 数据集和日志
-data/
 logs/
 *.log
 dataset/*
