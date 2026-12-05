@@ -1,4 +1,4 @@
-# Code-Debug-RL：基于 GRPO 的代码调试智能体自我进化
+# AgentRL-wiles：代码智能体自我进化（SFT + GRPO-RL）
 
 <div align="center">
 
@@ -8,14 +8,14 @@
 
 ## 概览
 
-本项目借鉴 [Open-AgentRL](https://github.com/Gen-Verse/Open-AgentRL)（ICML 2026）中 **GRPO-TCR** 训练范式，实现了一个轻量级、可独立运行的强化学习训练框架。核心理念是：让代码大模型在 Python 解释器构成的交互环境中，通过**群组相对策略优化（GRPO）** 自我进化，无需额外训练 Critic 网络。
+本项目基于 [verl](https://github.com/verl-project/verl)（0.10.0）与 [Open-AgentRL](https://github.com/Gen-Verse/Open-AgentRL) 的 **GRPO-TCR** 训练范式，实现代码智能体的两阶段自我进化。核心理念是：让代码大模型（Qwen3.5-9B）在 Python 解释器构成的交互环境中，通过**群组相对策略优化（GRPO）** 自我进化，无需额外训练 Critic 网络。
 
 ### 核心特点
 
 - **无 Critic 的强化学习**：GRPO 利用同一道题的多条采样轨迹组内相对比较构建优势函数，省去价值网络
-- **真实代码沙盒交互**：模型通过 OpenAI Tool Call 格式与 Python 解释器多轮交互，获得真实的 stdout/stderr/Traceback 反馈
+- **真实代码沙盒交互**：模型通过 XML 工具调用（`qwen3_coder`）与 Python 解释器多轮交互，获得真实的 stdout/stderr/Traceback 反馈
 - **抗破解设计**：奖励塑造机制抑制模型盲目试凑，鼓励有意义的调试行为
-- **轻量级实现**：基于 HuggingFace Transformers + LoRA，单卡即可完整训练
+- **两阶段训练**：SFT 用 LoRA 冷启动工具调用范式，RL 用全量微调自我进化（4×48GB）
 
 ## 方法
 
@@ -152,24 +152,24 @@ if reward < 0 and num_turns > 5:
 | `clip_ratio_low` | 0.2 | PPO 下界裁剪 |
 | `clip_ratio_high` | 0.28 | PPO 上界裁剪（非对称） |
 | `clip_ratio_c` | 10.0 | Dual-clip 下界 |
-| `max_response_length` | 4096 | 最大生成长度 |
+| `max_response_length` | 16384 | 最大生成长度 |
 | `total_epochs` | 3 | 训练轮数 |
 
 ## 快速开始
 
 ### 安装
 
+verl 依赖较重的 GPU 栈（vLLM、Flash-Attn 等），建议在 4×48GB GPU 机上安装：
+
 ```bash
-git clone <your-repo-url>
-cd code-debug-rl
+git clone <your-repo-url> && cd <repo>
 
-conda create -n grpo-debug python=3.11
-conda activate grpo-debug
-
-pip install torch==2.6.0
-pip install transformers accelerate peft wandb
-pip install datasets
+# 建议 python 3.10+ / CUDA 12.x；先装 torch，再装 verl + vllm
+pip install -r requirements.txt
+pip install -e .[vllm]      # 或按需 verl[sglang]
 ```
+
+> 国内网络用镜像源：`HF_ENDPOINT=https://hf-mirror.com`，pypi 用清华/阿里镜像（见 `dataset/README.md`）。
 
 ### 准备数据
 
@@ -204,39 +204,25 @@ bash recipe/code_agent/grpo_tcr_qwen3.5_9b.sh
 ## 项目结构
 
 ```
-code-debug-rl/
-├── README.md
-├── requirements.txt
-├── data/
-│   ├── download_humaneval.py       # 数据集下载
-│   ├── build_sft_data.py           # SFT 数据构造
-│   └── build_rl_data.py            # RL 数据构造
-├── env/
-│   └── sandbox.py                  # Python 代码沙盒 (subprocess)
-├── reward/
-│   └── scorer.py                   # 奖励函数 & 测试用例评估
-├── sft/
-│   ├── sft_dataset.py              # SFT 数据集加载
-│   └── train_sft.py                # SFT 训练脚本
-├── rl/
-│   ├── dataset.py                  # RL 数据集加载
-│   ├── rollout.py                  # 轨迹采样（多轮对话 + 工具调用）
-│   ├── grpo.py                     # GRPO 优势计算 & PPO 损失
-│   └── train_grpo.py               # GRPO RL 训练主循环
-├── eval/
-│   └── evaluate.py                 # HumanEval/MBPP 评测
-└── config.py                       # 统一配置
+├── verl/                    # verl 0.10.0 框架（已升级 + 恢复 livecodebench 评测）
+├── recipe/
+│   ├── code_agent/          # 本项目主 recipe：code_interpreter 工具 + SFT/RL 脚本
+│   │   ├── code_interpreter_tool.py   # @function_tool 代码沙盒（本地 subprocess）
+│   │   ├── code_reward.py             # RL 奖励函数（含反破解/超长惩罚）
+│   │   ├── qwen3.5_9b_sft.sh          # SFT（LoRA，verl sft_trainer）
+│   │   └── grpo_tcr_qwen3.5_9b.sh     # RL（GRPO+TCR，全量微调）
+│   └── demystify/           # Open-AgentRL 参考 recipe（含 merge_lora.py / eval 脚本）
+├── data/                    # 数据构造脚本（build_code_sft_data.py / build_code_rl_data.py）
+├── dataset/                 # 训练/评测数据（sft/ rl/ eval/，不入 git）
+├── docs/                    # 文档
+└── docker/                  # 容器
 ```
 
 ## 实验结果
 
 ### HumanEval (pass@1, 零样本)
 
-| 模型 | pass@1 |
-|------|--------|
-| Qwen2.5-Coder-7B-Instruct (基座) | 71.0% |
-| + SFT 冷启动 | 71.0% |
-| + GRPO RL 训练 | **81.5%** |
+待 Qwen3.5-9B 训练完成后实测。参考基线：Qwen2.5-Coder-7B-Instruct 官方 pass@1 ≈ 71%。
 
 ### 涌现行为分析
 
@@ -254,11 +240,17 @@ def foo(nums):
     return result
 
 # 先打印验证
-<tool_call> print(foo([1,2,3])) </tool_call>
+<tool_call>
+<function=code_interpreter</function>
+<parameter=code>print(foo([1,2,3]))</parameter>
+</tool_call>
 # → 输出: [2,4,6]
 
-# 发现预期是 [2,4,6]，结果正确，但我还需要检查边界情况
-<tool_call> print(foo([])) </tool_call>
+# 检查边界情况
+<tool_call>
+<function=code_interpreter</function>
+<parameter=code>print(foo([]))</parameter>
+</tool_call>
 # → 输出: []
 
 # 确认无误，提交

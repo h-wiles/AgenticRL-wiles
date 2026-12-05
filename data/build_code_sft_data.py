@@ -12,9 +12,14 @@ Data sources:
                                                     ≈ 1,957 (target: ~2K)
 
 Each example follows the pipeline:
-  system → user(problem) → assistant(analysis+initial code) →
-  tool(execution result) → assistant(diagnosis+fix) →
+  system → user(problem) → assistant(analysis + tool_call) →
+  tool(execution result) → assistant(diagnosis + tool_call) →
   tool(correct output) → assistant(final submission)
+
+Assistant tool calls use the OpenAI-style structured ``tool_calls`` field, which
+verl 0.10.0's ``MultiTurnSFTDataset`` feeds to ``apply_chat_template(tools=...)``;
+the Qwen3.5 chat template renders them as XML <tool_call> blocks. Tool responses
+use the ``tool`` role and are masked from the loss.
 
 Only assistant-role tokens receive loss_mask=1 (handled automatically by
 MultiTurnSFTDataset). Tool responses are masked out.
@@ -88,27 +93,36 @@ def build_example(
     tool_output_2: str,
     final_submission: str,
 ) -> dict[str, Any]:
-    """Build a single multi-turn SFT example."""
+    """Build a single multi-turn SFT example (structured tool-call format).
+
+    Assistant tool calls use the ``tool_calls`` field; ``apply_chat_template``
+    renders them into the model's native format (XML for Qwen3.5). Tool replies
+    use the ``tool`` role.
+    """
+
+    def _tool_call(code: str) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": "code_interpreter",
+                "arguments": json.dumps({"code": code}),
+            },
+        }
+
     return {
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": problem},
             {
                 "role": "assistant",
-                "content": (
-                    f"{analysis}\n\n"
-                    f"```python\n{initial_code}\n```\n\n"
-                    f"Let me test this with the interpreter."
-                ),
+                "content": f"{analysis}\n\nLet me test this with the interpreter.",
+                "tool_calls": [_tool_call(initial_code)],
             },
             {"role": "tool", "content": tool_output_1},
             {
                 "role": "assistant",
-                "content": (
-                    f"{diagnosis}\n\n"
-                    f"```python\n{fixed_code}\n```\n\n"
-                    f"Let me verify the fix."
-                ),
+                "content": f"{diagnosis}\n\nLet me verify the fix.",
+                "tool_calls": [_tool_call(fixed_code)],
             },
             {"role": "tool", "content": tool_output_2},
             {
