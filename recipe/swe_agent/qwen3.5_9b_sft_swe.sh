@@ -4,7 +4,7 @@ set -x
 # ============================================================================
 # SFT Cold-Start (SWE): LoRA fine-tune Qwen3.5-9B on SWE-Zero agent trajectories.
 #
-# 数据：dataset/sft/swe_sft.parquet（由 data/build_swe_sft_data.py 从
+# 数据：dataset/sft/swe_sft/ 分片目录（由 data/build_swe_sft_data.py 从
 #   dataset/sft/swe_zero/ 的 OpenHands 轨迹转换而来，工具 = execute_bash +
 #   str_replace_editor，结构化 tool_calls 格式，与 code SFT 同构）。
 #
