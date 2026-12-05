@@ -41,7 +41,15 @@ assistant: 我来分析问题：
 让我先写代码验证：
 
 <tool_call>
-{"name": "code_interpreter", "arguments": {"code": "def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen:\n            return [seen[target - n], i]\n        seen[n] = i\n\nprint(two_sum([2,7,11,15], 9))"}}
+<function=code_interpreter</function>
+<parameter=code>def two_sum(nums, target):
+    seen = {}
+    for i, n in enumerate(nums):
+        if target - n in seen:
+            return [seen[target - n], i]
+        seen[n] = i
+
+print(two_sum([2,7,11,15], 9))</parameter>
 </tool_call>
 
 tool: [stdout]: [0, 1]
@@ -61,7 +69,7 @@ def two_sum(nums, target):
 **关键设计**：
 - 仅对 `assistant` 角色的 token 计算损失
 - `tool` 返回内容和 `system`/`user` prompt 不参与梯度更新
-- 使用 LoRA 高效微调（rank=64），适配 Qwen2.5-Coder-7B-Instruct 等代码基座模型
+- 使用 LoRA 高效微调（rank=64），适配 Qwen3.5-9B 等代码基座模型
 
 ### 阶段二：GRPO 强化学习
 
@@ -166,52 +174,31 @@ pip install datasets
 ### 准备数据
 
 ```bash
-# 下载 HumanEval 数据集
-python data/download_humaneval.py
-
-# 构造 SFT 格式数据（含工具调用示例）
-python data/build_sft_data.py --output data/sft_tool_use.jsonl
-
-# 构造 RL 训练数据（仅 prompt + 测试用例，不含答案）
-python data/build_rl_data.py --output data/rl_problems.jsonl
+# 训练数据已就位于 dataset/（清单见 dataset/README.md）；如需重建：
+python data/build_code_sft_data.py --output dataset/sft/code_sft_2k.parquet
+python data/build_code_rl_data.py  --output dataset/rl/apps_rl_all.parquet
 ```
 
 ### 训练
 
 ```bash
-# 阶段一：SFT 冷启动
-python sft/train_sft.py \
-    --model Qwen/Qwen2.5-Coder-7B-Instruct \
-    --data data/sft_tool_use.jsonl \
-    --output checkpoints/sft \
-    --lora_rank 64 \
-    --epochs 5 \
-    --batch_size 4
+# 阶段一：SFT 冷启动（LoRA，Qwen3.5-9B，verl 0.10.0）
+bash recipe/code_agent/qwen3.5_9b_sft.sh
 
-# 合并 LoRA 权重（可选）
-python sft/merge_lora.py \
-    --base Qwen/Qwen2.5-Coder-7B-Instruct \
-    --adapter checkpoints/sft \
-    --output checkpoints/sft_merged
+# 合并 LoRA 权重（RL 阶段用全量微调，需先合并）
+python recipe/demystify/merge_lora.py \
+    --base Qwen/Qwen3.5-9B \
+    --adapter checkpoints/code-agent-sft-lora \
+    --output checkpoints/code-agent-sft-merged
 
-# 阶段二：GRPO RL 训练
-python rl/train_grpo.py \
-    --model checkpoints/sft_merged \
-    --data data/rl_problems.jsonl \
-    --output checkpoints/grpo \
-    --n_samples 8 \
-    --max_turns 5 \
-    --lr 1e-6 \
-    --total_epochs 3
+# 阶段二：GRPO RL 训练（全量微调）
+bash recipe/code_agent/grpo_tcr_qwen3.5_9b.sh
 ```
 
 ### 评测
 
 ```bash
-python eval/evaluate.py \
-    --model checkpoints/grpo/final \
-    --benchmark humaneval \
-    --mode pass@1
+# 见 recipe/demystify/eval/ 下的评测脚本（需先改 model_path / 数据路径）
 ```
 
 ## 项目结构

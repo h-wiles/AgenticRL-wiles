@@ -20,7 +20,7 @@ import time
 import traceback
 import uuid
 from typing import Any, Optional
-import ast
+
 import requests
 
 DEFAULT_TIMEOUT = 10  # Default compile and run timeout
@@ -479,20 +479,9 @@ def check_correctness(
     if not in_outs or "inputs" not in in_outs or "outputs" not in in_outs:
         logger.warning("Invalid in_outs format provided.")
         return [-1], [{"error": "Invalid input/output data"}]
-    # print(type(in_outs))
-    # print(in_outs)
-    if type(in_outs) is str:
-        tmp = json.dumps(in_outs)
-        in_outs = json.loads(tmp)
-        in_outs = ast.literal_eval(in_outs)
-    if type(in_outs["inputs"]) is str:
-        inputs = ast.literal_eval(in_outs["inputs"])
-    else:
-        inputs = in_outs["inputs"]
-    if type(in_outs["outputs"]) is str:
-        expected_outputs = ast.literal_eval(in_outs["outputs"])
-    else:
-        expected_outputs = in_outs["outputs"]
+
+    inputs = in_outs["inputs"]
+    expected_outputs = in_outs["outputs"]
     fn_name = in_outs.get("fn_name")
     num_cases = len(inputs)
     assert_cases = in_outs.get("assert_case", [""] * num_cases)  # Default to empty strings if not provided
@@ -527,7 +516,7 @@ def check_correctness(
                 stdin_data,
                 expected_outputs[i],
                 sandbox_fusion_url,
-                (generation + "\n\n" + str(assert_cases[i])) if assert_cases[i] else generation,  # Append assert case to generation
+                generation + "\n\n" + assert_cases[i],  # Append assert case to generation
                 timeout,
                 memory_limit_mb,
                 language,
@@ -584,68 +573,6 @@ def check_correctness(
                     }
                 else:  # If future completed but result is overridden
                     metadata_list[i]["status"] = "compile_error_skipped"
- 
+
     logger.info(f"Correctness check finished. Results: {results}")
     return results, metadata_list
-
-
-
-
-if __name__ == "__main__":
-    # print('test')
-    # sandbox_url = "https://sd2v9lhj0jcrt7o8n9asg.apigateway-cn-beijing.volceapi.com/run_code"
-    # input_output = """{"inputs": "['1']", "outputs": "['2024']"}"""
-    # code_no_fn = "X = int(input())\n\ntotal_sum = 2025\n\ncount = 0\nfor i in range(1, 10):  # i from 1 to 9\n    if X % i == 0:  # i is a divisor of X\n        j = X // i\n        if 1 <= j <= 9:  # j must be between 1 and 9\n            count += 1\n\nresult = total_sum - count * X\n\nprint(result)\n"
-    # result, metadata = check_correctness(
-    #     sandbox_fusion_url=sandbox_url,
-    #     in_outs=input_output,
-    #     generation=code_no_fn,
-    #     timeout=30
-    # )
-    # print(result)
-    # print(metadata)
-    x = ast.literal_eval("['N']")
-    print(type(x))
-    print(x)    
-#     # 测试1: 不使用fn_name（当前失败的方式）
-#     in_outs_no_fn = {
-#         "inputs": ["test"],
-#         "outputs": ["hello"]
-#     }
-    
-#     code_no_fn = "print('hello')"
-    
-#     print("=== 测试1: 没有fn_name ===")
-#     result1, metadata1 = check_correctness(
-#         sandbox_fusion_url=sandbox_url,
-#         in_outs=in_outs_no_fn,
-#         generation=code_no_fn,
-#         timeout=30
-#     )
-#     print('result:', result1)
-#     print('metadata1:',metadata1)
-#     print('stdout:', metadata1[0].get('stdout') if metadata1 else 'No metadata')
-    
-#     # 测试2: 使用fn_name
-#     in_outs_with_fn = {
-#         "inputs": ['"test"'],  # 注意：函数模式需要参数列表
-#         "outputs": ["hello"],
-#         "fn_name": "test_function"
-#     }
-    
-#     code_with_fn = """
-# def test_function(input_str):
-#     return "hello"
-
-# """
-    
-#     print("\n=== 测试2: 有fn_name ===")
-#     result2, metadata2 = check_correctness(
-#         sandbox_fusion_url=sandbox_url,
-#         in_outs=in_outs_with_fn,
-#         generation=code_with_fn,
-#         timeout=30
-#     )
-#     print('result:', result2)
-#     print('metadata2:',metadata2)
-#     print('stdout:', metadata2[0].get('stdout') if metadata2 else 'No metadata')

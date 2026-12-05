@@ -13,17 +13,17 @@
 # limitations under the License.
 
 # Inspired from https://gitee.com/ascend/MindSpeed-RL/blob/master/mindspeed_rl/utils/utils.py
-import functools
 import logging
 import os
 from contextlib import contextmanager
 from typing import Any, Callable, Optional
 
 import torch_npu
+from packaging import version
 from torch_npu.npu import mstx
 
 from .config import NPUToolConfig
-from .profile import DistProfiler, ProfilerConfig
+from .profile import DistProfiler, ProfilerConfig, _wrap_with_profile_context
 
 
 def mark_start_range(message: Optional[str] = None) -> None:
@@ -93,13 +93,15 @@ def get_npu_profiler(
     analysis: bool,
     role: Optional[str] = None,
     profile_step: Optional[str] = None,
+    schedule: Optional[dict] = None,
 ):
     """Generate and return an NPU profiler object.
 
     Args:
         contents (list[str]):
             A list of options to control the collection content,
-            such as npu, cpu, memory, shapes, module, stack.
+            such as npu, memory, shapes, module, stack. CPU activity is always collected,
+            since the per-stage mstx markers are CPU-side events.
         profile_level (str):
             The collection level, which can be set to level_none,
             level0, level1 and level2.
@@ -111,6 +113,10 @@ def get_npu_profiler(
             The role of the current data collection. Defaults to None.
         profile_step(str, optional):
             The current training step. Defaults to None.
+        schedule (dict, optional):
+            Optional kwargs for ``torch_npu.profiler.schedule``
+            (``wait``/``warmup``/``active``/``repeat``/``skip_first``). When provided, the
+            caller must drive ``prof.step()`` once per mini-batch to advance the schedule.
     """
     if profile_level == "level_none":
         level = torch_npu.profiler.ProfilerLevel.Level_none
@@ -128,21 +134,26 @@ def get_npu_profiler(
     if role:
         profile_save_path = os.path.join(profile_save_path, role)
 
+    # The ability to filter communication via mstx_domain_exclude requires torch_npu==2.1 or higher.
+    if version.parse(torch_npu.__version__) < version.parse("2.1"):
+        raise RuntimeError("torch_npu==2.1 or higher is required to use mstx_domain_exclude")
+
     experimental_config = torch_npu.profiler._ExperimentalConfig(
-        aic_metrics=torch_npu.profiler.AiCMetrics.PipeUtilization,
         profiler_level=level,
-        export_type=torch_npu.profiler.ExportType.Text,
+        export_type=torch_npu.profiler.ExportType.Db,
         data_simplification=True,
         msprof_tx=True,
+        mstx_domain_exclude=["communication"],
     )
 
-    activites = []
+    # CPU activity is always collected, whatever `contents` selects: verl marks each stage with an
+    # mstx range, and those markers -- like operator names -- are CPU-side events, so a device-only
+    # trace would be bare kernels that cannot be attributed to any stage.
+    activites = [torch_npu.profiler.ProfilerActivity.CPU]
     if contents is None or "npu" in contents:
         activites.append(torch_npu.profiler.ProfilerActivity.NPU)
-    if contents is None or "cpu" in contents:
-        activites.append(torch_npu.profiler.ProfilerActivity.CPU)
 
-    prof = torch_npu.profiler.profile(
+    profile_kwargs = dict(
         with_modules=contents is None or "module" in contents,
         with_stack=contents is None or "stack" in contents,
         record_shapes=contents is None or "shapes" in contents,
@@ -151,7 +162,13 @@ def get_npu_profiler(
         on_trace_ready=torch_npu.profiler.tensorboard_trace_handler(profile_save_path, analyse_flag=analysis),
         experimental_config=experimental_config,
     )
-    return prof
+
+    # torch_npu.profiler.schedule drives the wait/warmup/active/repeat state machine
+    # via prof.step(); without it the profiler collects continuously.
+    if schedule:
+        profile_kwargs["schedule"] = torch_npu.profiler.schedule(**schedule)
+
+    return torch_npu.profiler.profile(**profile_kwargs)
 
 
 class NPUProfiler(DistProfiler):
@@ -160,9 +177,14 @@ class NPUProfiler(DistProfiler):
     """
 
     _define_count = 0
+    # Process-global handle to the currently running NPU profiler. start/stop may
+    # happen on the outer ActorRolloutRefWorker while mini-batch step() is issued by
+    # the inner TrainingWorker; a class-level handle keeps them on the same backend
+    # (same pattern as torch Profiler._active_prof).
+    _active_prof = None
 
     def __init__(self, rank: int, config: ProfilerConfig, tool_config: NPUToolConfig, **kwargs):
-        """Initialize the NsightSystemsProfiler.
+        """Initialize the NPUProfiler.
 
         Args:
             rank (int): The rank of the current process.
@@ -173,46 +195,61 @@ class NPUProfiler(DistProfiler):
             config = ProfilerConfig(ranks=[], enable=False)
         if not tool_config:
             assert not config.enable, "tool_config must be set when profiler is enabled"
-        self.enable: bool = config.enable
-        if not config.enable:
-            return
-        self.this_step: bool = False
         self.discrete: bool = tool_config.discrete
-        self.this_rank: bool = False
+        self.tool_config = tool_config
         self.profile_npu = None
         self.profile_contents = tool_config.contents
         self.profile_level = tool_config.level
         self.profile_save_path = config.save_path
         self.analysis = tool_config.analysis
-        if config.all_ranks:
-            self.this_rank = True
-        elif config.ranks:
-            self.this_rank = rank in config.ranks
+        # Resolved once from config (None => continuous). Not cleared on stop.
+        schedule = tool_config.schedule
+        self._schedule_kwargs = (
+            {
+                "skip_first": schedule.skip_first,
+                "wait": schedule.wait,
+                "warmup": schedule.warmup,
+                "active": schedule.active,
+                "repeat": schedule.repeat,
+            }
+            if schedule and schedule.enabled
+            else None
+        )
 
     def start(self, **kwargs):
-        role, profile_step = kwargs.get("role", None), kwargs.get("profile_step", None)
-        profile_step = str(profile_step) if profile_step is not None else None
-        if self.enable and self.this_rank:
-            self.this_step = True
-            if not self.discrete and NPUProfiler._define_count == 0:
-                self.profile_npu = get_npu_profiler(
-                    contents=self.profile_contents,
-                    profile_level=self.profile_level,
-                    profile_save_path=self.profile_save_path,
-                    analysis=self.analysis,
-                    role=role,
-                    profile_step=profile_step,
-                )
-                self.profile_npu.start()
-                NPUProfiler._define_count += 1
+        role = kwargs.get("role", None)
+        if not self.discrete and NPUProfiler._define_count == 0:
+            self.profile_npu = get_npu_profiler(
+                contents=self.profile_contents,
+                profile_level=self.profile_level,
+                profile_save_path=self.profile_save_path,
+                analysis=self.analysis,
+                schedule=self._schedule_kwargs,
+                role=role,
+            )
+            self.profile_npu.start()
+            NPUProfiler._active_prof = self.profile_npu
+            NPUProfiler._define_count += 1
 
     def stop(self):
-        if self.enable and self.this_rank:
-            self.this_step = False
-            if not self.discrete and NPUProfiler._define_count == 1:
-                self.profile_npu.step()
-                self.profile_npu.stop()
-                NPUProfiler._define_count -= 1
+        if not self.discrete and NPUProfiler._define_count == 1:
+            self.profile_npu.stop()
+            self.profile_npu = None
+            NPUProfiler._active_prof = None
+            NPUProfiler._define_count -= 1
+
+    def step(self):
+        """Advance the process-global active profiler by one mini-batch.
+
+        Uses ``NPUProfiler._active_prof`` so an inner TrainingWorker can advance the
+        profiler started by the outer ActorRolloutRefWorker. No-op when no profiler is
+        active, or when schedule is not configured (continuous collection does not need
+        per-mini-batch stepping). Must still be defined here: without it, the
+        dispatcher's ``getattr(self._impl, "step", lambda: None)`` resolves to the
+        inherited ``DistProfiler.step`` and raises ``AttributeError``.
+        """
+        if self._schedule_kwargs and NPUProfiler._active_prof is not None:
+            NPUProfiler._active_prof.step()
 
     def annotate(self, message: Optional[str] = None, role: Optional[str] = None, **kwargs_outer) -> Callable:
         """Decorate a Worker member function to profile the current rank in the current training step.
@@ -227,45 +264,44 @@ class NPUProfiler(DistProfiler):
                 The role of the current data collection. Defaults to None.
         """
 
+        # Match the torch backend: stages without mini-batch stepping collect in full.
+        scheduled = bool(kwargs_outer.get("scheduled", False))
+
         def decorator(func):
-            @functools.wraps(func)
-            def wrapper(*args, **kwargs_inner):
-                if not self.enable:
-                    return func(*args, **kwargs_inner)
-
-                profile_name = message or func.__name__
+            @contextmanager
+            def profile_context(*args, **kwargs_inner):
+                # Prefer the stage label (`role`, e.g. "actor_compute_log_prob"): it names both the
+                # role and the function, which the method name alone cannot do for a colocated
+                # worker. Fall back to the method name for stages that declare no role.
+                profile_name = message or role or func.__name__
                 discrete_mode = self.discrete
-                profile_enable = self.this_step and self.enable
 
-                if not profile_enable:
-                    return func(*args, **kwargs_inner)
+                if not discrete_mode:
+                    mark_range = mark_start_range(message=profile_name)
+                else:
+                    profile_npu = get_npu_profiler(
+                        contents=self.profile_contents,
+                        profile_level=self.profile_level,
+                        profile_save_path=self.profile_save_path,
+                        analysis=self.analysis,
+                        schedule=self._schedule_kwargs if scheduled else None,
+                        role=role,
+                    )
+                    profile_npu.start()
+                    NPUProfiler._active_prof = profile_npu
+                    mark_range = mark_start_range(message=profile_name)
 
-                if profile_enable:
-                    if not discrete_mode:
-                        mark_range = mark_start_range(message=profile_name)
-                    else:
-                        profile_npu = get_npu_profiler(
-                            contents=self.profile_contents,
-                            profile_level=self.profile_level,
-                            profile_save_path=self.profile_save_path,
-                            analysis=self.analysis,
-                            role=role,
-                        )
-                        profile_npu.start()
-                        mark_range = mark_start_range(message=profile_name)
+                try:
+                    yield func
+                finally:
+                    mark_end_range(mark_range)
+                    if discrete_mode:
+                        try:
+                            profile_npu.stop()
+                        finally:
+                            if NPUProfiler._active_prof is profile_npu:
+                                NPUProfiler._active_prof = None
 
-                result = func(*args, **kwargs_inner)
-
-                if profile_enable:
-                    if not discrete_mode:
-                        mark_end_range(mark_range)
-                    else:
-                        mark_end_range(mark_range)
-                        profile_npu.step()
-                        profile_npu.stop()
-
-                return result
-
-            return wrapper
+            return _wrap_with_profile_context(func, profile_context)
 
         return decorator

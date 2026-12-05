@@ -119,4 +119,3 @@ def compute_score(
 
     # Ensure float and list are returned
     return float(score), final_metadata if isinstance(final_metadata, list) else [final_metadata]
-

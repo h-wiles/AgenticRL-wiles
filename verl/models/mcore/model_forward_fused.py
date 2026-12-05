@@ -14,155 +14,441 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import inspect
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Optional
 
+import megatron.core as mcore
 import torch
 from megatron.core import parallel_state
 from megatron.core.config_logger import has_config_logger_enabled, log_config_to_disk
 from megatron.core.inference.contexts import BaseInferenceContext
 from megatron.core.models.gpt.gpt_model import GPTModel
 from megatron.core.packed_seq_params import PackedSeqParams
-from megatron.core.tensor_parallel.mappings import gather_from_sequence_parallel_region
+from megatron.core.tensor_parallel.mappings import (
+    copy_to_tensor_model_parallel_region,
+    gather_from_sequence_parallel_region,
+)
+from megatron.core.utils import deprecate_inference_params
+from packaging import version
 from torch import Tensor
 
-from verl.models.mcore.util import preprocess_packed_seqs
+from verl.models.mcore.util import get_thd_quant_align_size, preprocess_thd_engine, preprocess_vlm_thd_engine
 from verl.utils.kernel.linear_cross_entropy import linear_cross_entropy
 from verl.utils.megatron_utils import unwrap_model
 from verl.utils.model import CausalLMOutputForPPO
+from verl.workers.config.model import resolve_fused_kernel_backend
 
-from .qwen2_5_vl.model import Qwen2_5VLModel
-from .util import postprocess_packed_seqs_for_dict_output
+from .util import postprocess_thd_engine
+
+_FUSED_FORWARD_MODE_ATTR = "_verl_fused_forward_mode"
+_FUSED_IMPL_BACKEND_ATTR = "_verl_fused_impl_backend"
+_HOOK_MODE = "hook"
+_LEGACY_MODE = "legacy"
 
 
-def patch_fused_forward(model: torch.nn.Module):
+def _supports_output_processor_hook(patching_model: torch.nn.Module) -> bool:
+    """Check whether the model supports Megatron's native output-processor hook.
+
+    The ``output_processor`` / ``output_processor_context`` contract was
+    introduced in Megatron Core 0.18.0. Models without this contract fall back
+    to the legacy ``forward`` monkey patch.
+
+    TODO: Remove this check and the legacy patch once all supported Megatron
+    stacks require Megatron Core 0.18.0 or newer.
+    """
+    parameters = inspect.signature(patching_model.forward).parameters
+    return {"output_processor", "output_processor_context"}.issubset(parameters)
+
+
+def _resolve_fused_forward_mode(patching_model: torch.nn.Module) -> str:
+    return _HOOK_MODE if _supports_output_processor_hook(patching_model) else _LEGACY_MODE
+
+
+def _get_fused_forward_mode(model: torch.nn.Module) -> str:
+    model = unwrap_model(model)
+    mode = getattr(model, _FUSED_FORWARD_MODE_ATTR, None)
+    if mode is None and hasattr(model, "language_model"):
+        mode = getattr(model.language_model, _FUSED_FORWARD_MODE_ATTR, None)
+    return mode if mode in (_HOOK_MODE, _LEGACY_MODE) else _LEGACY_MODE
+
+
+def _use_output_processor_hook(model: torch.nn.Module) -> bool:
+    return _get_fused_forward_mode(model) == _HOOK_MODE
+
+
+def get_fused_impl_backend(model: torch.nn.Module) -> str:
+    model = unwrap_model(model)
+    if hasattr(model, "language_model"):
+        model = model.language_model
+    return getattr(model, _FUSED_IMPL_BACKEND_ATTR, "triton")
+
+
+def _gather_fused_hidden_states(hidden_states: Tensor, sequence_parallel: bool, impl_backend: str) -> Tensor:
+    if not sequence_parallel:
+        # Triton and TileLang return the contribution from the local vocabulary
+        # shard. Match ColumnParallelLinear's replicated-input contract by
+        # reducing dHidden across TP ranks in backward.
+        if impl_backend.lower() != "liger":
+            return copy_to_tensor_model_parallel_region(hidden_states)
+        return hidden_states
+
+    # Liger TP-FLSCE already reduces dHidden across vocabulary shards. Its
+    # sequence-parallel gather must only split that gradient in backward.
+    tensor_parallel_output_grad = impl_backend.lower() != "liger"
+    return gather_from_sequence_parallel_region(
+        hidden_states,
+        tensor_parallel_output_grad=tensor_parallel_output_grad,
+    )
+
+
+@dataclass
+class FusedOutputProcessorContext:
+    """Context passed through Megatron's native output-processor hook."""
+
+    temperature: float
+    impl_backend: str = "triton"
+    topk_labels: Tensor | None = None
+
+
+def fused_output_processor(
+    *,
+    hidden_states,
+    output_layer,
+    output_weight,
+    labels,
+    context,
+    config,
+    **_ignored,
+):
+    """Compute fused log probabilities and entropy at Megatron's postprocess boundary."""
+    output = CausalLMOutputForPPO(
+        loss=None,
+        logits=None,
+        past_key_values=None,
+        hidden_states=hidden_states,
+        attentions=None,
+    )
+
+    # Megatron passes the shared embedding as output_weight for tied models. For
+    # untied models the weight lives on output_layer.
+    weight = output_weight if output_weight is not None else output_layer.weight
+
+    temperature = context.temperature
+    hidden_states = _gather_fused_hidden_states(hidden_states, config.sequence_parallel, context.impl_backend)
+    transpose_output = (
+        hidden_states.ndim == 3 and labels.ndim == 2 and hidden_states.shape[:2] == tuple(reversed(labels.shape))
+    )
+    kernel_policy_labels = labels.transpose(0, 1) if transpose_output else labels
+    kernel_topk_labels = (
+        context.topk_labels.transpose(0, 1)
+        if transpose_output and context.topk_labels is not None
+        else context.topk_labels
+    )
+    kernel_labels = kernel_policy_labels
+    if kernel_topk_labels is not None:
+        if kernel_topk_labels.shape[:-1] != kernel_policy_labels.shape:
+            raise ValueError("topk_labels must have labels.shape as its leading dimensions")
+        kernel_labels = torch.cat((kernel_policy_labels.unsqueeze(-1), kernel_topk_labels), dim=-1)
+    all_logprobs, entropy = linear_cross_entropy(
+        hidden_states,
+        weight,
+        kernel_labels,
+        temperature,
+        "none",
+        parallel_state.get_tensor_model_parallel_group(),
+        impl_backend=context.impl_backend,
+    )
+    if transpose_output:
+        if all_logprobs.ndim >= 2:
+            all_logprobs = all_logprobs.transpose(0, 1)
+        if entropy.ndim >= 2:
+            entropy = entropy.transpose(0, 1)
+    logprobs = all_logprobs[..., 0] if context.topk_labels is not None else all_logprobs
+    topk_logprobs = all_logprobs[..., 1:] if context.topk_labels is not None else None
+
+    if has_config_logger_enabled(config):
+        payload = OrderedDict(
+            {
+                "input_ids": _ignored.get("input_ids"),
+                "position_ids": _ignored.get("position_ids"),
+                "attention_mask": _ignored.get("attention_mask"),
+                "decoder_input": _ignored.get("decoder_input"),
+                "logprobs": logprobs,
+                "entropy": entropy,
+            }
+        )
+        log_config_to_disk(config, payload, prefix="input_and_logits")
+
+    output.entropy = entropy
+    output.log_probs = logprobs
+    output.topk_log_probs = topk_logprobs
+    return output
+
+
+def _get_patching_model(model: torch.nn.Module):
     model = unwrap_model(model)
     if isinstance(model, GPTModel):
-        model = model
-    elif isinstance(model, Qwen2_5VLModel):
-        if not hasattr(model, "language_model"):
-            # the qwen2.5vl model might only have vision_model
-            return
-        model = model.language_model
+        return model
+
+    if not (hasattr(model, "language_model") and isinstance(model.language_model, GPTModel)):
+        print(f"Model {model.__class__.__name__} is not a supported for fused forward")
+        return None
+
+    return model.language_model
+
+
+def _validate_liger_moe_runtime(model: GPTModel) -> None:
+    config = model.config
+    if not getattr(config, "num_moe_experts", None):
+        return
+    legacy_deepep = getattr(config, "moe_enable_deepep", False) or (
+        getattr(config, "moe_token_dispatcher_type", None) == "flex"
+        and getattr(config, "moe_flex_dispatcher_backend", None) == "deepep"
+    )
+    if not legacy_deepep:
+        return
+
+    from deep_ep import Buffer
+
+    group = parallel_state.get_expert_tensor_and_model_parallel_group()
+    size = torch.distributed.get_world_size(group)
+    # Match the legacy dispatcher's public buffer-size hints without creating
+    # its lazy NVSHMEM-owning buffer after Liger has initialized the runtime.
+    hidden_bytes = config.hidden_size * 2
+    for options in (Buffer.get_dispatch_config(size), Buffer.get_combine_config(size)):
+        if options.get_rdma_buffer_size_hint(hidden_bytes, size) > 0:
+            raise RuntimeError(
+                "Native Liger and DeepEP V1 RDMA cannot share NVSHMEM in one process. "
+                "Use the alltoall dispatcher, a supported DeepEP V2 dispatcher, "
+                "or disable the Liger fused output head."
+            )
+
+
+def _configure_liger_runtime(model: GPTModel, engine_config) -> bool:
+    from verl.utils.kernel.linear_cross_entropy import configure_liger_flsce
+
+    token_limits = [
+        value
+        for value in (engine_config.max_token_len_per_gpu, engine_config.infer_max_token_len_per_gpu)
+        if value is not None
+    ]
+    reservation = getattr(engine_config, "_liger_flsce_capacity", None)
+    if not token_limits and reservation is None:
+        raise RuntimeError("Liger TP-FLSCE requires an existing max-token limit in the Megatron engine config")
+
+    process_group = parallel_state.get_tensor_model_parallel_group()
+    tp_size = torch.distributed.get_world_size(process_group)
+    # GPTModel keeps the padded vocabulary and hidden dimensions on every PP
+    # stage, including virtual chunks without an embedding or output weight.
+    if model.vocab_size % tp_size:
+        raise ValueError("Liger TP-FLSCE requires the model vocabulary to be divisible by TP size")
+    max_tokens = max(token_limits, default=0) * engine_config.context_parallel_size
+    min_tp_size = tp_size
+    if reservation is not None:
+        max_tokens = max(max_tokens, reservation[0])
+        min_tp_size = min(min_tp_size, reservation[1])
+    configured = configure_liger_flsce(
+        max_tokens=max_tokens,
+        hidden_size=model.config.hidden_size,
+        local_vocab_size=(model.vocab_size + min_tp_size - 1) // min_tp_size,
+        process_group=process_group,
+        device=next(model.parameters()).device,
+    )
+    if configured:
+        _validate_liger_moe_runtime(model)
+    return configured
+
+
+def patch_fused_forward(
+    model: torch.nn.Module,
+    model_config=None,
+    *,
+    engine_config=None,
+    impl_backend: str = "triton",
+):
+    model = _get_patching_model(model)
+    if model is None:
+        return
+    if model_config is not None:
+        configured_backend = resolve_fused_kernel_backend((model_config.fused_kernel_options or {}).get("impl_backend"))
+        impl_backend = (
+            "liger" if model_config.use_liger else ("tilelang" if configured_backend == "tilelang" else "triton")
+        )
     else:
-        raise ValueError("Model is not a GPTModel or Qwen2_5VLModel")
-    model.forward_backup = model.forward
-    model.forward = _fused_GPTModel_forward.__get__(model, model.__class__)
-    return
+        impl_backend = resolve_fused_kernel_backend(impl_backend)
+    if impl_backend == "liger" and engine_config is not None and model.config.params_dtype == torch.bfloat16:
+        _configure_liger_runtime(model, engine_config)
+    setattr(model, _FUSED_IMPL_BACKEND_ATTR, impl_backend)
+
+    mode = getattr(model, _FUSED_FORWARD_MODE_ATTR, None)
+    if mode is None:
+        mode = _resolve_fused_forward_mode(model)
+        setattr(model, _FUSED_FORWARD_MODE_ATTR, mode)
+
+    if mode == _HOOK_MODE:
+        return
+
+    assert version.parse(mcore.__version__) >= version.parse("0.13.0"), (
+        "Fused forward patching requires mecore >= 0.13.0"
+    )
+    if not hasattr(model, "forward_backup"):
+        model.forward_backup = model.forward
+        model.forward = _fused_GPTModel_forward.__get__(model, model.__class__)
 
 
 def unpatch_fused_forward(model: torch.nn.Module):
-    model = unwrap_model(model)
-    if isinstance(model, GPTModel):
-        model = model
-    elif isinstance(model, Qwen2_5VLModel):
-        model = model.language_model
-    else:
-        raise ValueError("Model is not a GPTModel or Qwen2_5VLModel")
-    model.forward = model.forward_backup
-    return
+    model = _get_patching_model(model)
+    if model is None or _get_fused_forward_mode(model) == _HOOK_MODE:
+        return
+    if hasattr(model, "forward_backup"):
+        model.forward = model.forward_backup
+        delattr(model, "forward_backup")
 
 
-def fused_forward_gptmodel(
-    model: GPTModel,
-    input_ids: Tensor,
-    position_ids: Tensor,
-    attention_mask: Tensor,
-    labels: Tensor,
-    labels_mask: Tensor,
-    temperature: float = 1.0,
-    **kwargs,
-):
-    pre_process: bool = unwrap_model(model).pre_process
-    post_process: bool = unwrap_model(model).post_process
+def fused_forward_model_engine(vision_model: bool = False):
+    def fused_forward_model_engine_inner(
+        model,
+        input_ids: Tensor,
+        labels: Tensor,
+        multi_modal_inputs: dict,
+        temperature: float,
+        calculate_entropy: bool,
+        pad_token_id: int,
+        cp_layout: str = "zigzag",
+        local_cp_size: int | None = None,
+        router_padding_mask: Tensor | None = None,
+        pad_to_length_bucket: int | None = None,
+        position_ids: Tensor | None = None,
+        topk_labels: Tensor | None = None,
+        auxiliary_logits_processor=None,
+        distillation_only: bool = False,
+    ):
+        pre_process = unwrap_model(model).pre_process
+        post_process = unwrap_model(model).post_process
 
-    batch_size, seq_len = attention_mask.shape[:2]
-    input_ids_rmpad, packed_seq_params = preprocess_packed_seqs(input_ids, attention_mask, pre_process=pre_process)
-    input_ids_rmpad = input_ids_rmpad.contiguous()
-    labels_rmpad, _ = preprocess_packed_seqs(labels, attention_mask, pre_process=True)
-    labels_mask_rmpad, _ = preprocess_packed_seqs(labels_mask, attention_mask, pre_process=True)
-    labels_rmpad = labels_rmpad.contiguous()
-    labels_mask_rmpad = labels_mask_rmpad.contiguous()
-
-    output_orig: CausalLMOutputForPPO = model(
-        input_ids=input_ids_rmpad,
-        attention_mask=None,
-        position_ids=position_ids,
-        labels=labels_rmpad,
-        packed_seq_params=packed_seq_params,
-        temperature=temperature,
-    )
-
-    if post_process:
-        # output_orig is in type of CausalLMOutputForPPO
-        output = postprocess_packed_seqs_for_dict_output(
-            labels_mask_rmpad,
-            output_orig,
-            packed_seq_params,
-            attention_mask,
-            batch_size,
-            seq_len,
-            post_process=post_process,
+        config = unwrap_model(model).config
+        quant_align_size = get_thd_quant_align_size(config)
+        min_local_rows = (
+            config.csa_window_size if getattr(config, "experimental_attention_variant", None) == "dsv4_hybrid" else None
         )
-    else:
-        output = output_orig
-    return output
 
-
-def fused_forward_qwen2_5_vl(
-    model: Qwen2_5VLModel,
-    input_ids: Tensor,
-    position_ids: Tensor,
-    attention_mask: Tensor,
-    labels: Tensor,
-    labels_mask: Tensor,
-    multi_modal_inputs=None,
-    **kwargs,
-):
-    # pre_process = unwrap_model(model).pre_process
-    post_process = unwrap_model(model).post_process
-
-    pixel_values = (
-        multi_modal_inputs["pixel_values"].to(input_ids.device) if "pixel_values" in multi_modal_inputs else None
-    )
-    image_grid_thw = (
-        multi_modal_inputs["image_grid_thw"].to(input_ids.device) if "image_grid_thw" in multi_modal_inputs else None
-    )
-
-    batch_size, seq_len = attention_mask.shape[:2]
-    input_ids_rmpad, packed_seq_params = preprocess_packed_seqs(input_ids, attention_mask, pre_process=True)
-    labels_rmpad, _ = preprocess_packed_seqs(labels, attention_mask, pre_process=True)
-    labels_mask_rmpad, _ = preprocess_packed_seqs(labels_mask, attention_mask, pre_process=True)
-    labels_rmpad = labels_rmpad.contiguous()
-    labels_mask_rmpad = labels_mask_rmpad.contiguous()
-    input_ids_rmpad = input_ids_rmpad.contiguous()
-    output_orig: CausalLMOutputForPPO = model(
-        input_ids=input_ids_rmpad,
-        attention_mask=None,
-        position_ids=position_ids,
-        packed_seq_params=packed_seq_params,
-        pixel_values=pixel_values,
-        image_grid_thw=image_grid_thw,
-        labels=labels_rmpad,
-    )
-    if post_process:
-        # output_orig is in type of CausalLMOutputForPPO
-        output = postprocess_packed_seqs_for_dict_output(
-            labels_mask_rmpad,
-            output_orig,
-            packed_seq_params,
-            attention_mask,
-            batch_size,
-            seq_len,
-            post_process=post_process,
+        thd_kwargs = dict(
+            quant_align_size=quant_align_size,
+            min_local_rows=min_local_rows,
+            pad_to_length_bucket=pad_to_length_bucket,
+            cp_layout=cp_layout,
+            local_cp_size=local_cp_size,
         )
-    else:
-        output = output_orig
-    return output
+        input_ids_rmpad, packed_seq_params, _ = preprocess_thd_engine(
+            input_ids, pre_process=pre_process or vision_model, **thd_kwargs
+        )
+        attention_mask = None
+        position_ids_rmpad = None
+        if vision_model:
+            input_ids_rmpad, attention_mask, position_ids_rmpad = preprocess_vlm_thd_engine(
+                model, input_ids, input_ids_rmpad, packed_seq_params, position_ids, pad_token_id, **thd_kwargs
+            )
+        input_ids_rmpad = input_ids_rmpad.contiguous()
+
+        model_kwargs = {}
+        if router_padding_mask is not None:
+            model_kwargs["padding_mask"] = router_padding_mask
+        if "pixel_values" in multi_modal_inputs:
+            model_kwargs["pixel_values"] = multi_modal_inputs["pixel_values"].to(input_ids.device)
+        if "image_grid_thw" in multi_modal_inputs:
+            model_kwargs["image_grid_thw"] = multi_modal_inputs["image_grid_thw"].to(input_ids.device)
+        if "pixel_values_videos" in multi_modal_inputs:
+            model_kwargs["pixel_values_videos"] = multi_modal_inputs["pixel_values_videos"].to(input_ids.device)
+        if "video_grid_thw" in multi_modal_inputs:
+            model_kwargs["video_grid_thw"] = multi_modal_inputs["video_grid_thw"].to(input_ids.device)
+
+        labels_rmpad, _, _ = preprocess_thd_engine(
+            labels,
+            pre_process=True,
+            need_roll=True,
+            quant_align_size=quant_align_size,
+            min_local_rows=min_local_rows,
+            pad_to_length_bucket=pad_to_length_bucket,
+            cp_layout=cp_layout,
+            local_cp_size=local_cp_size,
+        )
+        labels_rmpad = labels_rmpad.contiguous()
+        topk_labels_rmpad = None
+        if topk_labels is not None:
+            topk_labels_rmpad, _, _ = preprocess_thd_engine(
+                topk_labels,
+                pre_process=True,
+                need_roll=False,
+                quant_align_size=quant_align_size,
+                min_local_rows=min_local_rows,
+                pad_to_length_bucket=pad_to_length_bucket,
+                cp_layout=cp_layout,
+                local_cp_size=local_cp_size,
+            )
+            topk_labels_rmpad = topk_labels_rmpad.contiguous()
+        forward_kwargs = dict(
+            input_ids=input_ids_rmpad,
+            attention_mask=attention_mask,
+            position_ids=position_ids_rmpad,
+            packed_seq_params=packed_seq_params,
+            labels=labels_rmpad,
+            **model_kwargs,
+        )
+        if _use_output_processor_hook(model):
+            impl_backend = get_fused_impl_backend(model)
+            output_orig: CausalLMOutputForPPO = model(
+                **forward_kwargs,
+                output_processor=fused_output_processor,
+                output_processor_context=FusedOutputProcessorContext(
+                    temperature=temperature,
+                    impl_backend=impl_backend,
+                    topk_labels=topk_labels_rmpad,
+                ),
+            )
+        else:
+            impl_backend = get_fused_impl_backend(model)
+            output_orig: CausalLMOutputForPPO = model(
+                temperature=temperature,
+                impl_backend=impl_backend,
+                topk_labels=topk_labels_rmpad,
+                **forward_kwargs,
+            )
+
+        if not post_process:
+            return output_orig
+
+        local_output = {}
+        if not distillation_only:
+            local_output["log_probs"] = output_orig.log_probs
+        if calculate_entropy:
+            local_output["entropy"] = output_orig.entropy
+        if topk_labels_rmpad is not None:
+            if output_orig.topk_log_probs is None:
+                raise RuntimeError("Fused forward did not return topk_log_probs")
+            if auxiliary_logits_processor is None:
+                raise RuntimeError("An auxiliary logits processor is required with fused top-k labels")
+            local_output.update(auxiliary_logits_processor(student_topk_log_probs=output_orig.topk_log_probs))
+
+        return {
+            key: postprocess_thd_engine(
+                value.unsqueeze(0) if value.dim() == 1 else value,
+                packed_seq_params,
+                input_ids,
+                input_ids.shape[0],
+                post_process=post_process,
+                cp_layout=cp_layout,
+                local_cp_size=local_cp_size,
+            )
+            for key, value in local_output.items()
+        }
+
+    return fused_forward_model_engine_inner
 
 
 def _fused_GPTModel_forward(
-    self,
+    model,
     input_ids: Tensor,
     position_ids: Tensor,
     attention_mask: Tensor,
@@ -176,76 +462,46 @@ def _fused_GPTModel_forward(
     inference_params: Optional[BaseInferenceContext] = None,
     loss_mask: Optional[Tensor] = None,
     temperature: float = 1.0,
+    impl_backend: str = "triton",
+    topk_labels: Tensor | None = None,
+    padding_mask: Tensor | None = None,
+    **kwargs,
 ) -> CausalLMOutputForPPO:
     """
-    Forward pass for GPT models with fused kernel support.
+    Patch self._postprocess in forward for GPT models to enable fused kernel support.
+    https://github.com/NVIDIA/Megatron-LM/blob/core_v0.13.0/megatron/core/models/gpt/gpt_model.py
 
-    Patch https://github.com/NVIDIA/Megatron-LM/blob/main/megatron/core/models/gpt/gpt_model.py
+    TODO: Currently we still need to patch `forward` because we need to pass `temperature`
+    explicitly to `self._postprocess` when calling, maybe there can be a better way to handle this?
     """
 
-    # If decoder_input is provided (not None), then input_ids and position_ids are ignored.
-    # Otherwise, apply embedding layer on input_ids and position_ids to get decoder_input.
+    inference_context = deprecate_inference_params(inference_context, inference_params)
 
-    # Decoder embedding.
-    if decoder_input is not None:
-        pass
-    elif self.pre_process:
-        decoder_input = self.embedding(input_ids=input_ids, position_ids=position_ids)
-    else:
-        # intermediate stage of pipeline
-        # decoder will get hidden_states from encoder.input_tensor
-        decoder_input = None
+    preprocess_kwargs = {}
+    if padding_mask is not None:
+        # Only forward the kwarg when set: older Megatron-Core _preprocess
+        # signatures (without MoE router padding support) stay compatible.
+        preprocess_kwargs["padding_mask"] = padding_mask
+    preproc_output = model._preprocess(
+        input_ids=input_ids,
+        position_ids=position_ids,
+        decoder_input=decoder_input,
+        inference_context=inference_context,
+        packed_seq_params=packed_seq_params,
+        **preprocess_kwargs,
+    )
 
-    # Rotary positional embeddings (embedding is None for PP intermediate devices)
-    rotary_pos_emb = None
-    rotary_pos_cos = None
-    rotary_pos_sin = None
-    if self.position_embedding_type == "rope" and not self.config.multi_latent_attention:
-        if not self.training and self.config.flash_decode and inference_context:
-            assert inference_context.is_static_batching(), "GPTModel currently only supports static inference batching."
-            # Flash decoding uses precomputed cos and sin for RoPE
-            rotary_pos_cos, rotary_pos_sin = self.rotary_pos_emb_cache.setdefault(
-                inference_context.max_sequence_length,
-                self.rotary_pos_emb.get_cos_sin(inference_context.max_sequence_length),
-            )
-        else:
-            rotary_seq_len = self.rotary_pos_emb.get_rotary_seq_len(
-                inference_context, self.decoder, decoder_input, self.config, packed_seq_params
-            )
-            rotary_pos_emb = self.rotary_pos_emb(
-                rotary_seq_len,
-                packed_seq=packed_seq_params is not None and packed_seq_params.qkv_format == "thd",
-            )
-    elif self.position_embedding_type == "mrope" and not self.config.multi_latent_attention:
-        if self.training or not self.config.flash_decode:
-            rotary_pos_emb = self.rotary_pos_emb(position_ids, self.mrope_section)
-        else:
-            # Flash decoding uses precomputed cos and sin for RoPE
-            raise NotImplementedError(
-                "Flash decoding uses precomputed cos and sin for RoPE, not implmented in MultimodalRotaryEmbedding yet."
-            )
+    (decoder_input, rotary_pos_emb, rotary_pos_cos, rotary_pos_sin, sequence_len_offset) = preproc_output[:5]
 
-    if (
-        (self.config.enable_cuda_graph or self.config.flash_decode)
-        and rotary_pos_cos is not None
-        and inference_context
-        and inference_context.is_static_batching()
-        and not self.training
-    ):
-        sequence_len_offset = torch.tensor(
-            [inference_context.sequence_len_offset] * inference_context.current_batch_size,
-            dtype=torch.int32,
-            device=rotary_pos_cos.device,  # Co-locate this with the rotary tensors
-        )
-    else:
-        sequence_len_offset = None
-
-    # Wrap decoder_input to allow the decoder (TransformerBlock) to delete the
-    # reference held by this caller function, enabling early garbage collection for
-    # skip inference
+    decoder_extra_block_kwargs = extra_block_kwargs or {}
+    if padding_mask is not None:
+        # _preprocess scatters the mask across sequence-parallel ranks.
+        decoder_extra_block_kwargs["padding_mask"] = preproc_output[5]
+    if getattr(model.config, "moe_n_hash_layers", 0) > 0 and input_ids is not None:
+        decoder_extra_block_kwargs["input_ids"] = input_ids
 
     # Run decoder.
-    hidden_states = self.decoder(
+    decoder_output = model.decoder(
         hidden_states=decoder_input,
         attention_mask=attention_mask,
         inference_context=inference_context,
@@ -254,41 +510,12 @@ def _fused_GPTModel_forward(
         rotary_pos_sin=rotary_pos_sin,
         packed_seq_params=packed_seq_params,
         sequence_len_offset=sequence_len_offset,
-        **(extra_block_kwargs or {}),
+        **decoder_extra_block_kwargs,
+        **kwargs,
     )
+    hidden_states = decoder_output[0] if isinstance(decoder_output, tuple) else decoder_output
 
-    # Process inference output.
-    if inference_context and not inference_context.is_static_batching():
-        hidden_states = inference_context.last_token_logits(hidden_states.squeeze(1).unsqueeze(0)).unsqueeze(1)
-
-    # logits and loss
-    output_weight = None
-    if self.share_embeddings_and_output_weights:
-        output_weight = self.shared_embedding_or_output_weight()
-
-    if self.mtp_process:
-        hidden_states = self.mtp(
-            input_ids=input_ids,
-            position_ids=position_ids,
-            labels=labels,
-            loss_mask=loss_mask,
-            hidden_states=hidden_states,
-            attention_mask=attention_mask,
-            inference_params=inference_params,
-            rotary_pos_emb=rotary_pos_emb,
-            rotary_pos_cos=rotary_pos_cos,
-            rotary_pos_sin=rotary_pos_sin,
-            packed_seq_params=packed_seq_params,
-            sequence_len_offset=sequence_len_offset,
-            embedding=self.embedding,
-            output_layer=self.output_layer,
-            output_weight=output_weight,
-            runtime_gather_output=runtime_gather_output,
-            compute_language_model_loss=self.compute_language_model_loss,
-            **(extra_block_kwargs or {}),
-        )
-
-    if not self.post_process:
+    if not model.post_process:
         return hidden_states
 
     output = CausalLMOutputForPPO(
@@ -299,18 +526,43 @@ def _fused_GPTModel_forward(
         attentions=None,
     )
 
-    if self.config.sequence_parallel:
-        hidden_states = gather_from_sequence_parallel_region(hidden_states)
-    logprobs, entropy = linear_cross_entropy(
+    hidden_states = _gather_fused_hidden_states(hidden_states, model.config.sequence_parallel, impl_backend)
+
+    # Get the output weight - use embedding weight if output_layer is None or weight is shared
+    if hasattr(model, "output_layer") and model.output_layer is not None and model.output_layer.weight is not None:
+        output_weight = model.output_layer.weight
+    else:
+        # When embeddings are tied, use the embedding weight
+        output_weight = model.embedding.word_embeddings.weight
+
+    transpose_output = (
+        hidden_states.ndim == 3 and labels.ndim == 2 and hidden_states.shape[:2] == tuple(reversed(labels.shape))
+    )
+    kernel_policy_labels = labels.transpose(0, 1) if transpose_output else labels
+    kernel_topk_labels = topk_labels.transpose(0, 1) if transpose_output and topk_labels is not None else topk_labels
+    kernel_labels = kernel_policy_labels
+    if kernel_topk_labels is not None:
+        if kernel_topk_labels.shape[:-1] != kernel_policy_labels.shape:
+            raise ValueError("topk_labels must have labels.shape as its leading dimensions")
+        kernel_labels = torch.cat((kernel_policy_labels.unsqueeze(-1), kernel_topk_labels), dim=-1)
+    all_logprobs, entropy = linear_cross_entropy(
         hidden_states,
-        self.output_layer.weight,
-        labels,
+        output_weight,
+        kernel_labels,
         temperature,
         "none",
         parallel_state.get_tensor_model_parallel_group(),
+        impl_backend=impl_backend,
     )
+    if transpose_output:
+        if all_logprobs.ndim >= 2:
+            all_logprobs = all_logprobs.transpose(0, 1)
+        if entropy.ndim >= 2:
+            entropy = entropy.transpose(0, 1)
+    logprobs = all_logprobs[..., 0] if topk_labels is not None else all_logprobs
+    topk_logprobs = all_logprobs[..., 1:] if topk_labels is not None else None
 
-    if has_config_logger_enabled(self.config):
+    if has_config_logger_enabled(model.config):
         payload = OrderedDict(
             {
                 "input_ids": input_ids,
@@ -321,9 +573,10 @@ def _fused_GPTModel_forward(
                 "entropy": entropy,
             }
         )
-        log_config_to_disk(self.config, payload, prefix="input_and_logits")
+        log_config_to_disk(model.config, payload, prefix="input_and_logits")
 
     output.entropy = entropy
     output.log_probs = logprobs
+    output.topk_log_probs = topk_logprobs
 
     return output

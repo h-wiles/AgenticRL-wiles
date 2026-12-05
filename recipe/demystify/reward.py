@@ -12,16 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import logging
-import re
 from typing import Any
-import ast
 import datasets
 import json
-from verl.tools.base_tool import OpenAIFunctionToolSchema
-from verl.tools.sandbox_fusion_tools import SandboxFusionTool
 from verl.utils.dataset import RLHFDataset
 from verl.utils.reward_score import math_dapo
-from verl.utils.rollout_trace import rollout_trace_op
 from verl.utils.reward_score.livecodebench import code_math
 import numpy as np
 logger = logging.getLogger(__name__)
@@ -36,36 +31,6 @@ def _to_py(x):
         return [_to_py(v) for v in x]
     return x
 
-class CustomSandboxFusionTool(SandboxFusionTool):
-    def __init__(self, config: dict, tool_schema: OpenAIFunctionToolSchema):
-        super().__init__(config, tool_schema)
-        self.code_pattern = re.compile(r"```python(.*?)```", re.DOTALL)
-
-    @rollout_trace_op
-    async def execute(self, instance_id: str, parameters: dict[str, Any], **kwargs) -> tuple[str, float, dict]:
-        code = parameters["code"]
-        matches = self.code_pattern.findall(code)
-        if matches:
-            code = matches[0].strip()
-
-        # NOTE: some script may not explicitly print result, we need to add a print statement to the end of the script
-        lines = code.split("\n")
-        for i, line in reversed(list(enumerate(lines))):
-            if line == "":
-                continue
-            if not lines[i].startswith("print"):
-                lines[i] = f"print({line})"
-            break
-        code = "\n".join(lines)
-
-        timeout = parameters.get("timeout", self.default_timeout)
-        language = parameters.get("language", self.default_language)
-        if not isinstance(code, str):
-            code = str(code)
-
-        result = await self.execution_pool.execute.remote(self.execute_code, instance_id, code, timeout, language)
-        # sandbox has no score or metrics, use Nones
-        return result, None, None
 answer_format =  "\nRemember once you make sure the current answer is your final answer, do not call the tools again and directly output the final answer in the following text format, the answer format must be: \\boxed{'The final answer goes here.'}."
 math_prompt_1 = "Analyze and solve the following math problem step by step. \n\n"
 math_prompt_2 = "\n\nThe tool could be used for more precise and efficient calculation and could help you to verify your result before you reach the final answer."
