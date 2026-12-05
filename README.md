@@ -176,6 +176,15 @@ pip install -e .[vllm]      # 或按需 verl[sglang]
 
 > 国内网络用镜像源：`HF_ENDPOINT=https://hf-mirror.com`，pypi 用清华/阿里镜像（见 `dataset/README.md`）。
 
+### 准备模型
+
+```bash
+# 下载 Qwen3.5-9B 到 models/Qwen3.5-9B/（约 18.4GB，断点续传，hf-mirror 镜像）
+bash scripts/download_qwen3.5_9b.sh
+```
+
+脚本里 `MODEL_PATH` 默认写 `Qwen/Qwen3.5-9B`（走 HF cache）；也可改成本地路径 `models/Qwen3.5-9B`。
+
 ### 准备数据
 
 ```bash
