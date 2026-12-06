@@ -17,7 +17,7 @@ This replaces the old ``BaseTool`` subclasses (``CodeSandboxTool`` /
 ``CustomSandboxFusionTool``) that verl 0.10.0 removed. The tool is registered
 via ``@function_tool`` and wired into the rollout with::
 
-    actor_rollout_ref.rollout.multi_turn.function_tool_path=recipe/code_agent/code_interpreter_tool.py
+    actor_rollout_ref.rollout.multi_turn.function_tool_path=scripts/function_tools.py
 
 The model emits tool calls in the format selected by
 ``actor_rollout_ref.rollout.multi_turn.format`` (``qwen3_coder`` for Qwen3.5),
