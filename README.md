@@ -224,18 +224,19 @@ RL 混合判分（[recipe/reward.py](recipe/reward.py) 按 data_source 分派）
 
 ### 日志
 
-训练与评测的所有输出会同时打到控制台和 `log/` 目录：
+日志是全自动的：直接运行 recipe 脚本即可，无需额外操作。脚本开头 `source recipe/log_common.sh` 之后，整份脚本（数据整合 + 训练/评测全过程）的 stdout/stderr 会同时输出到控制台并追加写入 `log/<脚本名>.log`：
 
 ```bash
-bash recipe/qwen3.5_9b_sft.sh        # → log/qwen3.5_9b_sft_<时间戳>.log
-bash recipe/grpo_tcr_qwen3.5_9b.sh   # → log/grpo_tcr_qwen3.5_9b_<时间戳>.log
-bash recipe/eval.sh                  # → log/eval_<时间戳>.log
+bash recipe/qwen3.5_9b_sft.sh        # 控制台输出 + log/qwen3.5_9b_sft.log（追加）
+bash recipe/grpo_tcr_qwen3.5_9b.sh   # 控制台输出 + log/grpo_tcr_qwen3.5_9b.log（追加）
+bash recipe/eval.sh                  # 控制台输出 + log/eval.log（追加）
 ```
 
-- 每次运行的日志包含：启动时间、主机、命令、Python/venv、git 提交与未提交改动、GPU 信息、完整 stdout/stderr、退出码与耗时
-- 数据整合（`build_train_data.py`）与训练写进同一份日志
-- `log/<名字>.latest.log` 软链指向该脚本最近一次运行；Ray 的 worker 日志另见 `log/*.ray_logs`
-- 自定义：`LOG_DIR=/path` 改目录；`LOG_TEE=0` 只写文件不在控制台显示
+- 多次运行**累加**到同一个文件；每次运行有分隔头（时间、脚本、cwd、Python/venv、git 提交与未提交改动、GPU）和分隔尾（退出码、耗时）
+- 数据整合（`build_train_data.py`）、训练/评测的完整输出（含 `set -x` 回显、Python 日志、报错堆栈）都在同一份日志里
+- Ray 的 worker 日志另见 `log/<脚本名>.ray_logs`
+- 新增训练脚本只需在开头加一行 `source "$(dirname "$0")/log_common.sh"`，自动获得同样能力
+- 自定义：`LOG_DIR=/path` 改日志目录；`LOG_TIMESTAMPED=1` 改为每次运行单独文件
 
 ## 项目结构
 
@@ -245,12 +246,12 @@ bash recipe/eval.sh                  # → log/eval_<时间戳>.log
 │   ├── qwen3.5_9b_sft.sh          # SFT（LoRA，全部数据，verl sft_trainer）
 │   ├── grpo_tcr_qwen3.5_9b.sh     # RL（GRPO+TCR，全量微调，code+math+SWE 混合）
 │   ├── eval.sh                    # 代码基准评测（HumanEval/MBPP/LiveCodeBench）
-│   ├── run_logged.sh              # 通用日志包装：控制台 + log/ 文件双写
+│   ├── log_common.sh              # 日志公共库：source 后整份脚本输出自动双写 log/
 │   ├── download_qwen3.5_9b.sh     # 下载 Qwen3.5-9B 权重（hf-mirror，断点续传）
 │   ├── install_vllm_sglang_mcore.sh # vLLM/SGLang/Megatron 依赖安装
 │   └── setup_claude_code.sh       # Claude Code 环境配置
 ├── scripts/                 # Python 工具（merge_lora / reward / tools / eval_code 等）
-├── log/                     # 运行日志（训练/推理，不入 git；*.latest.log 指向最新一次）
+├── log/                     # 运行日志（训练/推理，不入 git；<脚本名>.log 累加追加）
 ├── data/                    # 数据脚本（build_train_data.py 运行时整合全部数据）
 ├── dataset/                 # 原始训练/评测数据（sft/ rl/ eval/ train/，不入 git）
 ├── docs/                    # 文档

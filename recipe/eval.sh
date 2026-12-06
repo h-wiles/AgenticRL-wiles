@@ -1,4 +1,6 @@
 #!/bin/bash
+# 自动日志：整份脚本的输出同时写到控制台和 log/<脚本名>.log（多次运行追加）
+source "$(dirname "$0")/log_common.sh"
 set -x
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -17,8 +19,7 @@ ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 MODEL_PATH=/path/to/Qwen3.5-9B-sft-merged
 
 # 三个基准都在 dataset/eval/ 下（humaneval 164 / mbpp 500 / lcb 175）
-# 全部输出同时写入 log/eval_<时间戳>.log（见 recipe/run_logged.sh）
-bash "$ROOT_DIR/recipe/run_logged.sh" eval -- python3 scripts/eval_code.py \
+python3 scripts/eval_code.py \
     --model "$MODEL_PATH" \
     --benchmarks humaneval,mbpp,livecodebench \
     --data-dir "$PWD/dataset/eval" \

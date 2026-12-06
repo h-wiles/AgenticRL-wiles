@@ -1,4 +1,6 @@
 #!/bin/bash
+# 自动日志：整份脚本的输出同时写到控制台和 log/<脚本名>.log（多次运行追加）
+source "$(dirname "$0")/log_common.sh"
 # 本地密钥（.env 已 gitignore；在 set -x 之前加载，避免变量被打进日志）
 [ -f "$(dirname "$0")/../.env" ] && . "$(dirname "$0")/../.env"
 set -x
@@ -21,11 +23,8 @@ ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 #   - flash-attn for the full-attention layers; causal-conv1d optional
 # ============================================================================
 
-# 本次运行统一日志文件：数据整合 + 训练的输出都写进同一份 log/
-RUN_LOG="$ROOT_DIR/log/$(basename "$0" .sh)_$(date +%F_%H%M%S).log"
-
 # 运行时整合数据（幂等：已构建且未过期时秒过）
-LOG_FILE="$RUN_LOG" bash "$ROOT_DIR/recipe/run_logged.sh" data-build -- python3 data/build_train_data.py --stage sft
+python3 data/build_train_data.py --stage sft
 
 # ==================== Paths (EDIT THESE) ====================
 MODEL_PATH=Qwen/Qwen3.5-9B
@@ -44,8 +43,7 @@ export NCCL_P2P_DISABLE=1
 export NCCL_IB_DISABLE=1
 export NCCL_DEBUG=WARN
 
-# 全部输出同时写入 $RUN_LOG（见 recipe/run_logged.sh）
-LOG_FILE="$RUN_LOG" bash "$ROOT_DIR/recipe/run_logged.sh" sft -- torchrun \
+torchrun \
     --nnodes=$NNODES \
     --nproc_per_node=$NPROC_PER_NODE \
     -m verl.trainer.sft_trainer \
