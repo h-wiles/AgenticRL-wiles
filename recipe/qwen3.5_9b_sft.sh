@@ -2,6 +2,7 @@
 # 本地密钥（.env 已 gitignore；在 set -x 之前加载，避免变量被打进日志）
 [ -f "$(dirname "$0")/../.env" ] && . "$(dirname "$0")/../.env"
 set -x
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 
 # ============================================================================
 # SFT Cold-Start: LoRA fine-tune Qwen3.5-9B on ALL training data (unified).
@@ -20,8 +21,11 @@ set -x
 #   - flash-attn for the full-attention layers; causal-conv1d optional
 # ============================================================================
 
+# 本次运行统一日志文件：数据整合 + 训练的输出都写进同一份 log/
+RUN_LOG="$ROOT_DIR/log/$(basename "$0" .sh)_$(date +%F_%H%M%S).log"
+
 # 运行时整合数据（幂等：已构建且未过期时秒过）
-python3 data/build_train_data.py --stage sft
+LOG_FILE="$RUN_LOG" bash "$ROOT_DIR/recipe/run_logged.sh" data-build -- python3 data/build_train_data.py --stage sft
 
 # ==================== Paths (EDIT THESE) ====================
 MODEL_PATH=Qwen/Qwen3.5-9B
@@ -40,7 +44,8 @@ export NCCL_P2P_DISABLE=1
 export NCCL_IB_DISABLE=1
 export NCCL_DEBUG=WARN
 
-torchrun \
+# 全部输出同时写入 $RUN_LOG（见 recipe/run_logged.sh）
+LOG_FILE="$RUN_LOG" bash "$ROOT_DIR/recipe/run_logged.sh" sft -- torchrun \
     --nnodes=$NNODES \
     --nproc_per_node=$NPROC_PER_NODE \
     -m verl.trainer.sft_trainer \
@@ -63,7 +68,7 @@ torchrun \
     trainer.default_local_dir=$SAVE_PATH \
     trainer.project_name=$PROJECT_NAME \
     trainer.experiment_name=$EXPERIMENT_NAME \
-    trainer.logger='["console","wandb"]' \
+    trainer.logger='["console","swanlab"]' \
     trainer.total_epochs=3 \
     trainer.save_freq=200 \
     trainer.n_gpus_per_node=$NPROC_PER_NODE \

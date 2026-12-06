@@ -1,5 +1,6 @@
 #!/bin/bash
 set -x
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 
 # ============================================================================
 # 代码基准评测：HumanEval / MBPP / LiveCodeBench（pass@1，greedy）
@@ -16,7 +17,8 @@ set -x
 MODEL_PATH=/path/to/Qwen3.5-9B-sft-merged
 
 # 三个基准都在 dataset/eval/ 下（humaneval 164 / mbpp 500 / lcb 175）
-python3 scripts/eval_code.py \
+# 全部输出同时写入 log/eval_<时间戳>.log（见 recipe/run_logged.sh）
+bash "$ROOT_DIR/recipe/run_logged.sh" eval -- python3 scripts/eval_code.py \
     --model "$MODEL_PATH" \
     --benchmarks humaneval,mbpp,livecodebench \
     --data-dir "$PWD/dataset/eval" \

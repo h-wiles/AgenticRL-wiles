@@ -2,6 +2,7 @@
 # 本地密钥（.env 已 gitignore；在 set -x 之前加载，避免变量被打进日志）
 [ -f "$(dirname "$0")/../.env" ] && . "$(dirname "$0")/../.env"
 set -x
+ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 
 # ============================================================================
 # RL Training: GRPO + TCR on Qwen3.5-9B with ALL training data (unified).
@@ -25,8 +26,11 @@ set -x
 export VLLM_USE_V1=1
 export PYTHONPATH=$PWD:${PYTHONPATH:-}
 
+# 本次运行统一日志文件：数据整合 + 训练的输出都写进同一份 log/
+RUN_LOG="$ROOT_DIR/log/$(basename "$0" .sh)_$(date +%F_%H%M%S).log"
+
 # 运行时整合数据（幂等）
-python3 data/build_train_data.py --stage rl
+LOG_FILE="$RUN_LOG" bash "$ROOT_DIR/recipe/run_logged.sh" data-build -- python3 data/build_train_data.py --stage rl
 
 # ==================== Paths (EDIT THESE) ====================
 SFT_MODEL_PATH=/path/to/Qwen3.5-9B-sft-merged
@@ -85,7 +89,8 @@ mkdir -p "$ROLLOUT_SAVE_PATH"
 mkdir -p "$VAL_SAVE_PATH"
 
 # ==================== Launch ====================
-python3 -m verl.trainer.main_ppo \
+# 全部输出同时写入 $RUN_LOG（见 recipe/run_logged.sh）
+LOG_FILE="$RUN_LOG" bash "$ROOT_DIR/recipe/run_logged.sh" grpo -- python3 -m verl.trainer.main_ppo \
     algorithm.adv_estimator=$ADV_ESTIMATOR \
     algorithm.use_kl_in_reward=$USE_KL_IN_REWARD \
     algorithm.kl_ctrl.kl_coef=$KL_COEF \
@@ -141,7 +146,7 @@ python3 -m verl.trainer.main_ppo \
     +reward_model.reward_kwargs.overlong_buffer_cfg.penalty_factor=${OVERLONG_PENALTY_FACTOR} \
     +reward_model.reward_kwargs.overlong_buffer_cfg.log=false \
     +reward_model.reward_kwargs.max_resp_len=${MAX_RESPONSE_LENGTH} \
-    trainer.logger='["console","wandb"]' \
+    trainer.logger='["console","swanlab"]' \
     trainer.project_name=$PROJECT_NAME \
     trainer.experiment_name=$EXPERIMENT_NAME \
     trainer.n_gpus_per_node=4 \

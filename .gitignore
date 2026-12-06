@@ -15,7 +15,10 @@ runs/
 
 # 数据集和日志
 logs/
+log/
 *.log
+swanlog/
+wandb/
 dataset/*
 !dataset/README.md
 

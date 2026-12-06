@@ -180,7 +180,7 @@ pip install -e .[vllm]      # 或按需 verl[sglang]
 
 ```bash
 # 下载 Qwen3.5-9B 到 models/Qwen3.5-9B/（约 18.4GB，断点续传，hf-mirror 镜像）
-bash scripts/download_qwen3.5_9b.sh
+bash recipe/download_qwen3.5_9b.sh
 ```
 
 脚本里 `MODEL_PATH` 默认写 `Qwen/Qwen3.5-9B`（走 HF cache）；也可改成本地路径 `models/Qwen3.5-9B`。
@@ -204,7 +204,7 @@ python3 data/build_train_data.py --stage all
 bash recipe/qwen3.5_9b_sft.sh
 
 # 合并 LoRA 权重（RL 阶段用全量微调，需先合并）
-python recipe/merge_lora.py \
+python scripts/merge_lora.py \
     --base Qwen/Qwen3.5-9B \
     --adapter checkpoints/code-agent-sft-lora \
     --output checkpoints/sft-merged
@@ -222,21 +222,35 @@ RL 混合判分（[recipe/reward.py](recipe/reward.py) 按 data_source 分派）
 # 见 recipe/demystify/eval/ 下的评测脚本（需先改 model_path / 数据路径）
 ```
 
+### 日志
+
+训练与评测的所有输出会同时打到控制台和 `log/` 目录：
+
+```bash
+bash recipe/qwen3.5_9b_sft.sh        # → log/qwen3.5_9b_sft_<时间戳>.log
+bash recipe/grpo_tcr_qwen3.5_9b.sh   # → log/grpo_tcr_qwen3.5_9b_<时间戳>.log
+bash recipe/eval.sh                  # → log/eval_<时间戳>.log
+```
+
+- 每次运行的日志包含：启动时间、主机、命令、Python/venv、git 提交与未提交改动、GPU 信息、完整 stdout/stderr、退出码与耗时
+- 数据整合（`build_train_data.py`）与训练写进同一份日志
+- `log/<名字>.latest.log` 软链指向该脚本最近一次运行；Ray 的 worker 日志另见 `log/*.ray_logs`
+- 自定义：`LOG_DIR=/path` 改目录；`LOG_TEE=0` 只写文件不在控制台显示
+
 ## 项目结构
 
 ```
 ├── verl/                    # verl 0.10.0 框架（已升级 + 恢复 livecodebench 评测）
-├── recipe/                  # 训练代码（扁平结构）
+├── recipe/                  # 运行脚本（训练/评测/日志包装/工具下载）
 │   ├── qwen3.5_9b_sft.sh          # SFT（LoRA，全部数据，verl sft_trainer）
 │   ├── grpo_tcr_qwen3.5_9b.sh     # RL（GRPO+TCR，全量微调，code+math+SWE 混合）
-│   ├── merge_lora.py              # LoRA 权重合并（RL 前必备）
-│   ├── reward.py                  # 统一奖励（按 data_source 分派 code/math/SWE）
-│   ├── function_tools.py          # code_interpreter + submit 工具（@function_tool）
-│   ├── swe_tools.py               # execute_bash / str_replace_editor（BaseTool，Docker）
-│   ├── swe_agent_loop.py          # SWE agent loop（任务元信息注入 + 容器清理）
-│   ├── tool_schemas.py            # 工具 schema（唯一来源，SFT 数据与 rollout 共用）
-│   ├── swe_tool_config.yaml       # BaseTool 注册（tool_config_path）
-│   └── swe_agent_loop.yaml        # 自定义 agent loop 注册
+│   ├── eval.sh                    # 代码基准评测（HumanEval/MBPP/LiveCodeBench）
+│   ├── run_logged.sh              # 通用日志包装：控制台 + log/ 文件双写
+│   ├── download_qwen3.5_9b.sh     # 下载 Qwen3.5-9B 权重（hf-mirror，断点续传）
+│   ├── install_vllm_sglang_mcore.sh # vLLM/SGLang/Megatron 依赖安装
+│   └── setup_claude_code.sh       # Claude Code 环境配置
+├── scripts/                 # Python 工具（merge_lora / reward / tools / eval_code 等）
+├── log/                     # 运行日志（训练/推理，不入 git；*.latest.log 指向最新一次）
 ├── data/                    # 数据脚本（build_train_data.py 运行时整合全部数据）
 ├── dataset/                 # 原始训练/评测数据（sft/ rl/ eval/ train/，不入 git）
 ├── docs/                    # 文档

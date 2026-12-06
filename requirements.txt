@@ -26,6 +26,7 @@ flash-linear-attention>=0.6.0
 # 可选：conv1d 加速内核（transformers 检测到 causal_conv1d 包会自动启用）
 causal-conv1d
 wandb
+swanlab
 packaging>=20.0
 uvicorn
 fastapi
