@@ -27,7 +27,7 @@ ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 python3 data/build_train_data.py --stage sft
 
 # ==================== Paths (EDIT THESE) ====================
-MODEL_PATH=Qwen/Qwen3.5-9B
+MODEL_PATH=$ROOT_DIR/models/Qwen3.5-9B
 TRAIN_FILES=$(python3 -c "import glob; print(str(sorted(glob.glob('$PWD/dataset/train/sft/*.parquet'))))")
 SAVE_PATH=$PWD/checkpoints/code-agent-sft-lora
 
