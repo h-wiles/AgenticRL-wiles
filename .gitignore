@@ -24,3 +24,6 @@ dataset/*
 
 # IDE 配置
 .idea/
+
+# macOS
+.DS_Store

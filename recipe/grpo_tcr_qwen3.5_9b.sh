@@ -30,10 +30,10 @@ python3 data/build_train_data.py --stage rl
 SFT_MODEL_PATH=/path/to/Qwen3.5-9B-sft-merged
 TRAIN_FILES=$(python3 -c "import glob; print(str(sorted(glob.glob('$PWD/dataset/train/rl/*.parquet'))))")
 
-FUNCTION_TOOL_PATH=recipe/function_tools.py
-TOOL_CONFIG_PATH=recipe/swe_tool_config.yaml
-AGENT_LOOP_CONFIG_PATH=recipe/swe_agent_loop.yaml
-REWARD_PATH=recipe/reward.py
+FUNCTION_TOOL_PATH=scripts/function_tools.py
+TOOL_CONFIG_PATH=scripts/swe_tool_config.yaml
+AGENT_LOOP_CONFIG_PATH=scripts/swe_agent_loop.yaml
+REWARD_PATH=scripts/reward.py
 
 # ==================== Wandb ====================
 PROJECT_NAME=agentrl-evolution

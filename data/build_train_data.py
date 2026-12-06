@@ -37,7 +37,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from recipe.tool_schemas import EXECUTE_BASH_SCHEMA, STR_REPLACE_EDITOR_SCHEMA  # noqa: E402
+from scripts.tool_schemas import EXECUTE_BASH_SCHEMA, STR_REPLACE_EDITOR_SCHEMA  # noqa: E402
 
 SHARD_SIZE = 15000  # 实测 pyarrow 26 读 >27.8K 行深层嵌套 parquet 会抛 NotImplementedError
 

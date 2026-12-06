@@ -1,4 +1,4 @@
 # 自定义 agent loop 注册（verl 0.10.0 rollout.agent.agent_loop_config_path）
 # 数据行 agent_name="swe_agent" 会路由到此类（需 PYTHONPATH 包含仓库根目录）
 - name: swe_agent
-  _target_: recipe.swe_agent_loop.SweAgentLoop
+  _target_: scripts.swe_agent_loop.SweAgentLoop
