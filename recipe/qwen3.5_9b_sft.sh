@@ -5,7 +5,7 @@ set -x
 # SFT Cold-Start: LoRA fine-tune Qwen3.5-9B on ALL training data (unified).
 #
 # 数据：dataset/train/sft/ 分片（运行时由 data/build_train_data.py 整合：
-#   code_sft_2k + agentrl_sft_3k + swe_zero 全量 OpenHands 轨迹，
+#   code_sft_2k + sft_3k + swe_zero 全量 OpenHands 轨迹，
 #   统一为结构化 tool_calls 格式，每行携带自己的 tools 工具集）。
 #
 # verl 0.10.0 adaptations:
@@ -27,7 +27,7 @@ TRAIN_FILES=$(python3 -c "import glob; print(str(sorted(glob.glob('$PWD/dataset/
 SAVE_PATH=$PWD/checkpoints/code-agent-sft-lora
 
 # ==================== Experiment ====================
-PROJECT_NAME=agentrl-evolution
+PROJECT_NAME=agenticrl-wiles
 EXPERIMENT_NAME=qwen3.5-9b-sft-lora
 
 # ==================== Nodes ====================

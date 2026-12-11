@@ -6,7 +6,7 @@ set -x
 #
 # 数据：dataset/train/rl/ 分片（运行时由 data/build_train_data.py 整合）：
 #   - apps_rl_all（code, 5K）        → code_interpreter 工具，test_cases 判分
-#   - agentrl_rl_30k（math 22.8K + science 3K + code 4.3K）
+#   - rl_30k（math 22.8K + science 3K + code 4.3K）
 #                                    → code_interpreter 工具，boxed/code_math 判分
 #   - swe_gym_verified（仓库级 1,083）→ execute_bash + str_replace_editor，
 #                                      Docker 容器内 swe-bench 语义判分
@@ -36,7 +36,7 @@ AGENT_LOOP_CONFIG_PATH=scripts/swe_agent_loop.yaml
 REWARD_PATH=scripts/reward.py
 
 # ==================== Wandb ====================
-PROJECT_NAME=agentrl-evolution
+PROJECT_NAME=agenticrl-wiles
 EXPERIMENT_NAME=GRPO-TCR-Qwen3.5-9B-full-4x48G
 DEFAULT_LOCAL_DIR=$PWD/checkpoints/$EXPERIMENT_NAME
 

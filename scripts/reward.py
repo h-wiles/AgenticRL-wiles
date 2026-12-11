@@ -1,4 +1,3 @@
-# Copyright 2025 Open-AgentRL Contributors
 """统一奖励函数：按 data_source 分派到对应判分逻辑。
 
 - swe_gym            → Docker 容器内跑测试（swe-bench 语义，F2P/P2P 通过率）
@@ -89,7 +88,7 @@ def _grade_swe(gt: dict, patch: str) -> float:
     if not all_tests or not image:
         return 0.0
 
-    container = f"agentrl-grade-{uuid.uuid4().hex[:12]}"
+    container = f"grade-{uuid.uuid4().hex[:12]}"
     tmpdir = tempfile.mkdtemp(prefix="swe-grade-")
     model_patch_path = f"{tmpdir}/model.patch"
     test_patch_path = f"{tmpdir}/test.patch"

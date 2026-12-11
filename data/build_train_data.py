@@ -3,13 +3,13 @@
 
 SFT（dataset/train/sft/，分片 15K 行）：
   - dataset/sft/code_sft_2k.parquet      （code_interpreter 轨迹）
-  - dataset/sft/agentrl_sft_3k.parquet   （code_interpreter 轨迹，官方）
+  - dataset/sft/sft_3k.parquet   （code_interpreter 轨迹）
   - dataset/sft/swe_zero/*.parquet       （OpenHands 轨迹 → execute_bash +
                                           str_replace_editor，全量转换）
 
 RL（dataset/train/rl/，分片 15K 行）：
   - dataset/rl/apps_rl_all.parquet       （code，test_cases stdio 判分）
-  - dataset/rl/agentrl_rl_30k.parquet    （math 22.8K + science 3K + code 4.3K）
+  - dataset/rl/rl_30k.parquet    （math 22.8K + science 3K + code 4.3K）
   - dataset/rl/swe_gym_verified/ + dataset/rl/swe_gym_train.parquet
                                          （SWE-Gym 重建 + sha256 校验，Docker 判分）
 
@@ -182,11 +182,11 @@ def _convert_swe_trajectory(traj: list[dict]) -> list[dict] | None:
 
 def _build_sft(swe_zero_dir: str) -> tuple[list[dict], list[str]]:
     inputs = [f"{swe_zero_dir}/*.parquet", "dataset/sft/code_sft_2k.parquet",
-              "dataset/sft/agentrl_sft_3k.parquet"]
+              "dataset/sft/sft_3k.parquet"]
     rows: list[dict] = []
 
-    # 1) 官方/自建 code SFT 数据（已是统一格式，直接并入）
-    for path in ["dataset/sft/code_sft_2k.parquet", "dataset/sft/agentrl_sft_3k.parquet"]:
+    # 1) 自建 code SFT 数据（已是统一格式，直接并入）
+    for path in ["dataset/sft/code_sft_2k.parquet", "dataset/sft/sft_3k.parquet"]:
         t = pq.read_table(path)
         for r in t.to_pylist():
             rows.append({"messages": r["messages"], "tools": r["tools"]})
@@ -250,7 +250,7 @@ def _rebuild_swe_task(row: dict, up: dict) -> tuple[dict, list[str]]:
 
 
 def _build_rl(swe_verified_dir: str, swe_gym_parquet: str) -> tuple[list[dict], list[str]]:
-    inputs = ["dataset/rl/apps_rl_all.parquet", "dataset/rl/agentrl_rl_30k.parquet",
+    inputs = ["dataset/rl/apps_rl_all.parquet", "dataset/rl/rl_30k.parquet",
               f"{swe_verified_dir}/tasks.jsonl", swe_gym_parquet]
     rows: list[dict] = []
 
@@ -264,9 +264,9 @@ def _build_rl(swe_verified_dir: str, swe_gym_parquet: str) -> tuple[list[dict], 
         })
     print(f"  apps_rl_all: 5000 rows")
 
-    # 2) Open-AgentRL-30K（math 22.8K + science 3K + code 4.3K）
+    # 2) 混合 30K（math 22.8K + science 3K + code 4.3K）
     n30 = 0
-    for r in pq.read_table("dataset/rl/agentrl_rl_30k.parquet").to_pylist():
+    for r in pq.read_table("dataset/rl/rl_30k.parquet").to_pylist():
         extra = dict(r.get("extra_info") or {})
         extra["tool_selection"] = CODE_TOOL_SELECTION
         rows.append({
@@ -274,7 +274,7 @@ def _build_rl(swe_verified_dir: str, swe_gym_parquet: str) -> tuple[list[dict], 
             "reward_model": r["reward_model"], "agent_name": "tool_agent", "extra_info": extra,
         })
         n30 += 1
-    print(f"  agentrl_rl_30k: {n30} rows")
+    print(f"  rl_30k: {n30} rows")
 
     # 3) SWE-Gym-Verified 重建（Docker 判分）
     upstream = {r["instance_id"]: dict(r) for r in pq.read_table(swe_gym_parquet).to_pylist()}
@@ -330,7 +330,7 @@ def main() -> None:
     if args.stage in ("sft", "all"):
         out_dir = "dataset/train/sft"
         outputs = sorted(glob.glob(f"{out_dir}/sft_*.parquet"))
-        inputs = ["dataset/sft/code_sft_2k.parquet", "dataset/sft/agentrl_sft_3k.parquet"]
+        inputs = ["dataset/sft/code_sft_2k.parquet", "dataset/sft/sft_3k.parquet"]
         inputs += sorted(glob.glob("dataset/sft/swe_zero/*.parquet"))
         print("== SFT ==")
         if args.force or not _fresh(outputs, inputs):
@@ -345,7 +345,7 @@ def main() -> None:
     if args.stage in ("rl", "all"):
         out_dir = "dataset/train/rl"
         outputs = sorted(glob.glob(f"{out_dir}/rl_*.parquet"))
-        inputs = ["dataset/rl/apps_rl_all.parquet", "dataset/rl/agentrl_rl_30k.parquet",
+        inputs = ["dataset/rl/apps_rl_all.parquet", "dataset/rl/rl_30k.parquet",
                   "dataset/rl/swe_gym_verified/tasks.jsonl", "dataset/rl/swe_gym_train.parquet"]
         print("== RL ==")
         if args.force or not _fresh(outputs, inputs):

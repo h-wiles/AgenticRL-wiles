@@ -57,7 +57,7 @@ async def _ensure_container(request_id: str, task: dict[str, Any]) -> str:
         image = task.get("image")
         if not image:
             raise RuntimeError(f"task has no docker image: {task.get('instance_id')}")
-        name = f"agentrl-swe-{request_id[:12]}"
+        name = f"swe-{request_id[:12]}"
         code, out = await _run(["docker", "run", "-d", "--name", name, image, "sleep", "infinity"], timeout=120.0)
         if code != 0:
             raise RuntimeError(f"docker run failed: {out[-500:]}")

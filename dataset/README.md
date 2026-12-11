@@ -18,7 +18,7 @@ dataset/
 
 | 路径 | 条数 | 大小 | 来源 | 工具 |
 |---|---|---|---|---|
-| `sft/agentrl_sft_3k.parquet` | 3,000 | 8.5MB | Gen-Verse/Open-AgentRL-SFT-3K | code_interpreter |
+| `sft/sft_3k.parquet` | 3,000 | 8.5MB | 自建 | code_interpreter |
 | `sft/code_sft_2k.parquet` | 2,472 | 5.0MB | 自建（结构化 tool_calls 格式） | code_interpreter |
 | `sft/swe_zero/` | 318,115 | 12GB | nvidia/SWE-Zero-openhands-trajectories | execute_bash / str_replace_editor |
 
@@ -27,7 +27,7 @@ dataset/
 | 路径 | 条数 | 内容 | 判分方式 |
 |---|---|---|---|
 | `rl/apps_rl_all.parquet` | 5,000 | code（APPS，test_cases stdio） | 本地测试用例执行 |
-| `rl/agentrl_rl_30k.parquet` | 30,128 | math 22.8K + science 3K + code 4.3K（Gen-Verse/Open-AgentRL-30K） | \boxed{} 匹配 / code_math |
+| `rl/rl_30k.parquet` | 30,128 | math 22.8K + science 3K + code 4.3K | \boxed{} 匹配 / code_math |
 | `rl/swe_gym_verified/` | 1,087 任务 | 仓库级 issue 修复（字段被 sha256 withheld，需重建） | Docker 内跑 F2P/P2P 测试 |
 | `rl/swe_gym_train.parquet` | 2,438 | 上游 SWE-Gym（重建被 withheld 字段用） | — |
 
@@ -36,7 +36,7 @@ dataset/
 | 路径 | 条数 | 说明 |
 |---|---|---|
 | `train/sft/sft_*.parquet` | ~323K | code SFT + swe_zero 全量轨迹，分片 15K 行（规避 pyarrow 嵌套读限制） |
-| `train/rl/rl_*.parquet` | ~36K | apps + Open-AgentRL-30K + SWE-Gym 重建，每行 `extra_info.tool_selection` 限定工具 |
+| `train/rl/rl_*.parquet` | ~36K | apps + 混合 30K + SWE-Gym 重建，每行 `extra_info.tool_selection` 限定工具 |
 
 ### 评测基准（`dataset/eval/`，不参与训练）
 
@@ -44,7 +44,7 @@ dataset/
 |---|---|---|
 | `eval/humaneval/` | 164 | openai/openai_humaneval |
 | `eval/mbpp/` | 500 | google-research-datasets/mbpp（sanitized） |
-| `eval/livecodebench/` | — | Gen-Verse/Open-AgentRL-Eval |
+| `eval/livecodebench/` | — | — |
 
 > eval 基准**故意不参与训练**：把它们放进训练集会污染评测结果（模型在测试集上见过题）。如需强制包含，改 `data/build_train_data.py` 即可。
 
@@ -54,14 +54,6 @@ dataset/
 
 ```bash
 export HF_ENDPOINT=https://hf-mirror.com
-
-# SFT 3K（函数级，3000 条）
-huggingface-cli download Gen-Verse/Open-AgentRL-SFT-3K \
-  full_sft_3k_shuffled_v4.parquet --local-dir dataset/sft
-
-# RL 30K（math+science+code，30128 条）
-huggingface-cli download Gen-Verse/Open-AgentRL-30K \
-  Open-AgentRL-30K.parquet --local-dir dataset/rl
 
 # SWE-Gym-Verified（仓库级任务，63MB）
 huggingface-cli download Arist12/SWE-Gym-Verified \
@@ -81,8 +73,6 @@ curl -sSL -o dataset/eval/humaneval/test-00000-of-00001.parquet \
   https://hf-mirror.com/datasets/openai/openai_humaneval/resolve/main/openai_humaneval/test-00000-of-00001.parquet
 curl -sSL -o dataset/eval/mbpp/test-00000-of-00001.parquet \
   https://hf-mirror.com/datasets/google-research-datasets/mbpp/resolve/main/sanitized/test-00000-of-00001.parquet
-curl -sSL -o dataset/eval/livecodebench/lcb_v6_2502_2505.parquet \
-  https://hf-mirror.com/datasets/Gen-Verse/Open-AgentRL-Eval/resolve/main/livecodebench-v6/lcb_v6_2502_2505.parquet
 ```
 
 ## 统一数据格式（build_train_data.py 输出）

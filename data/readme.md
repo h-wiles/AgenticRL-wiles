@@ -9,8 +9,8 @@ python3 data/build_train_data.py --stage sft --force   # 只重建 SFT
 
 | 阶段 | 输入（dataset/ 原始数据） | 输出（统一格式，分片 15K 行） |
 |------|--------------------------|------------------------------|
-| SFT | `sft/code_sft_2k.parquet` + `sft/agentrl_sft_3k.parquet` + `sft/swe_zero/*.parquet`（全量转换 OpenHands 轨迹） | `train/sft/sft_*.parquet`（~323K 条） |
-| RL | `rl/apps_rl_all.parquet` + `rl/agentrl_rl_30k.parquet` + `rl/swe_gym_verified/` + `rl/swe_gym_train.parquet`（SWE-Gym 重建 + sha256 校验） | `train/rl/rl_*.parquet`（~36K 条） |
+| SFT | `sft/code_sft_2k.parquet` + `sft/sft_3k.parquet` + `sft/swe_zero/*.parquet`（全量转换 OpenHands 轨迹） | `train/sft/sft_*.parquet`（~323K 条） |
+| RL | `rl/apps_rl_all.parquet` + `rl/rl_30k.parquet` + `rl/swe_gym_verified/` + `rl/swe_gym_train.parquet`（SWE-Gym 重建 + sha256 校验） | `train/rl/rl_*.parquet`（~36K 条） |
 
 要点：
 

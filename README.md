@@ -8,7 +8,7 @@
 
 ## 概览
 
-本项目基于 [verl](https://github.com/verl-project/verl)（0.10.0）与 [Open-AgentRL](https://github.com/Gen-Verse/Open-AgentRL) 的 **GRPO-TCR** 训练范式，实现代码智能体的两阶段自我进化。核心理念是：让代码大模型（Qwen3.5-9B）在 Python 解释器构成的交互环境中，通过**群组相对策略优化（GRPO）** 自我进化，无需额外训练 Critic 网络。
+本项目基于 [verl](https://github.com/verl-project/verl)（0.10.0）的 **GRPO** 训练范式，实现代码智能体的两阶段自我进化。核心理念是：让代码大模型（Qwen3.5-9B）在 Python 解释器构成的交互环境中，通过**群组相对策略优化（GRPO）** 自我进化，无需额外训练 Critic 网络。
 
 ### 核心特点
 
@@ -189,12 +189,12 @@ bash scripts/download_qwen3.5_9b.sh
 
 ```bash
 # 运行时整合：把 dataset/ 中全部训练数据（code SFT + swe_zero + apps +
-# Open-AgentRL-30K + SWE-Gym）合并为统一格式到 dataset/train/（幂等）
+# 混合 30K + SWE-Gym）合并为统一格式到 dataset/train/（幂等）
 python3 data/build_train_data.py --stage all
 ```
 
-- **SFT 统一数据**（~32 万条）：code_sft_2k + agentrl_sft_3k + swe_zero 全量 OpenHands 轨迹，均为结构化 tool_calls 格式，每行自带 tools 工具集
-- **RL 统一数据**（~3.6 万题）：apps（code 5K）+ Open-AgentRL-30K（math 22.8K + science 3K + code 4.3K）+ SWE-Gym-Verified（仓库级 1,083 题，sha256 校验重建），每行经 `extra_info.tool_selection` 只暴露自己的工具
+- **SFT 统一数据**（~32 万条）：code_sft_2k + sft_3k + swe_zero 全量 OpenHands 轨迹，均为结构化 tool_calls 格式，每行自带 tools 工具集
+- **RL 统一数据**（~3.6 万题）：apps（code 5K）+ 混合 30K（math 22.8K + science 3K + code 4.3K）+ SWE-Gym-Verified（仓库级 1,083 题，sha256 校验重建），每行经 `extra_info.tool_selection` 只暴露自己的工具
 - 训练脚本启动时会自动调用该整合脚本（输出未过期则秒过）；`dataset/eval/` 是评测基准（HumanEval/MBPP/LiveCodeBench），**不参与训练**——训练它们会让评测失去意义
 
 ### 训练
@@ -279,31 +279,6 @@ def foo(nums):
 # → 输出: []
 
 # 确认无误，提交
-```
-
-## 参考
-
-本项目训练方法论借鉴以下工作：
-
-- **DemyAgent** (ICML 2026): *Demystifying Reinforcement Learning in Agentic Reasoning* — GRPO-TCR 训练范式
-- **DAPO**: *DAPO: An Open-Source LLM Reinforcement Learning System* — 超长序列惩罚与动态采样
-- **Dr.GRPO**: *Understanding R1-Zero-Like Training* — GRPO 无需 KL 正则化的理论分析
-- **Open-AgentRL** (veRL): *Volcano Engine Reinforcement Learning for LLM* — 底层分布式训练框架
-
-```bibtex
-@article{yu2025demystify,
-  title={Demystifying Reinforcement Learning in Agentic Reasoning},
-  author={Yu, Zhaochen and Yang, Ling and Zou, Jiaru and Yan, Shuicheng and Wang, Mengdi},
-  journal={arXiv preprint arXiv:2510.11701},
-  year={2025}
-}
-
-@article{wang2026rlanything,
-  title={RLAnything: Forge Environment, Policy, and Reward Model in Completely Dynamic RL System},
-  author={Wang, Yinjie and Xie, Tianbao and Shen, Ke and Wang, Mengdi and Yang, Ling},
-  journal={Forty-third International Conference on Machine Learning},
-  year={2026}
-}
 ```
 
 ## License
