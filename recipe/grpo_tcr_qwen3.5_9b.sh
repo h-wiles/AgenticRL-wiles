@@ -27,7 +27,7 @@ export PYTHONPATH=$PWD:${PYTHONPATH:-}
 python3 data/build_train_data.py --stage rl
 
 # ==================== Paths (EDIT THESE) ====================
-SFT_MODEL_PATH=/path/to/Qwen3.5-9B-sft-merged
+SFT_MODEL_PATH=$PWD/checkpoints/sft-merged
 TRAIN_FILES=$(python3 -c "import glob; print(str(sorted(glob.glob('$PWD/dataset/train/rl/*.parquet'))))")
 
 FUNCTION_TOOL_PATH=scripts/function_tools.py
