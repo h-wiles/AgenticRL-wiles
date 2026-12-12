@@ -17,6 +17,7 @@ Multi-turn SFT dataset that supports training on conversation data with multiple
 """
 
 import logging
+import multiprocessing
 import os
 import re
 from functools import wraps
@@ -124,6 +125,11 @@ class MultiTurnSFTDataset(Dataset):
             tokenizer = hf_tokenizer(tokenizer)
         self.tokenizer: PreTrainedTokenizer = tokenizer
         self.processor = processor
+
+        # tokenize 进度跟踪（跨 DataLoader worker 进程共享）
+        self._tokenize_counter = multiprocessing.Value("i", 0)
+        self._tokenize_print_lock = multiprocessing.Lock()
+        self._tokenize_log_interval = 2000
 
         self._download()
         self._read_files_and_process()
@@ -289,6 +295,13 @@ class MultiTurnSFTDataset(Dataset):
         return messages
 
     def __getitem__(self, item):
+        # tokenize 进度提示（多 worker 共享计数，定期打印）
+        with self._tokenize_print_lock:
+            self._tokenize_counter.value += 1
+            done = self._tokenize_counter.value
+        if done % self._tokenize_log_interval == 0:
+            print(f"[tokenize] 已处理 {done} 条", flush=True)
+
         row_dict: dict = self.dataframe.iloc[item].to_dict()
         messages = self._build_messages(row_dict)
         tools = self.tools[item] if self.tools is not None else None
